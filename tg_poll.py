@@ -622,12 +622,14 @@ def _is_divider(line: str) -> bool:
     return divider_count / len(non_space) >= 0.8
 
 
-def detect_prompt(pane: str) -> tuple[str, list[str]] | None:
+def detect_prompt(pane: str) -> tuple[str, list[str], int] | None:
     """Look for an active numbered-option prompt in the pane.
 
-    Returns (hash, preview_lines) if a prompt is detected, else None.
-    `hash` is stable for the same visible prompt so repeat polls don't
-    re-notify. `preview_lines` is the context + options block to send.
+    Returns (hash, preview_lines, cursor_option) if a prompt is detected,
+    else None. `hash` is stable for the same visible prompt so repeat polls
+    don't re-notify. `preview_lines` is the context + options block to send.
+    `cursor_option` is the number currently selected by the `❯` cursor — used
+    to detect arrow-key navigation between polls.
     """
     lines = pane.splitlines()
     # Scan from the bottom up. Active prompts sit near the bottom of the pane.
@@ -638,6 +640,8 @@ def detect_prompt(pane: str) -> tuple[str, list[str]] | None:
             break
     if cursor_idx is None:
         return None
+    cursor_match = _PROMPT_OPTION_RE.match(lines[cursor_idx])
+    cursor_option = int(cursor_match.group(1)) if cursor_match else 0
 
     # Collect the full option block. AskUserQuestion often renders an indented
     # description after each `  N. label` line, so we can't require option
@@ -708,21 +712,31 @@ def detect_prompt(pane: str) -> tuple[str, list[str]] | None:
     preview = ctx_lines + options
 
     # Hash the option block only (not context). Context can flicker across
-    # re-renders; options are the stable identity of a prompt.
-    digest_input = "\n".join(l.strip() for l in options).encode("utf-8")
+    # re-renders; options are the stable identity of a prompt. The `❯` cursor
+    # marker is stripped so navigating between options doesn't change the hash.
+    normalized = [re.sub(r"^[❯>]\s*", "", l.strip()) for l in options]
+    digest_input = "\n".join(normalized).encode("utf-8")
     prompt_hash = hashlib.sha256(digest_input).hexdigest()[:12]
-    return prompt_hash, preview
+    return prompt_hash, preview, cursor_option
 
 
 def watch_prompts(tmux_target: str, interval_s: float = 3.0) -> None:
     """Continuously watch for new prompts and push a Telegram notification.
 
-    Runs as a daemon thread for the lifetime of the poller. Same prompt is
-    never notified twice; a prompt that disappears and reappears with a
-    different option set is treated as new.
+    Runs as a daemon thread for the lifetime of the poller. Notification is
+    delayed so the user has a chance to handle the prompt locally before
+    Telegram pings. If the `❯` cursor moves to a different option during the
+    delay window, we infer the user is engaging at the CLI and skip the
+    notification entirely. Same prompt is never notified twice.
     """
-    last_hash: str | None = None
-    log("👀 prompt watcher started")
+    try:
+        delay = float(os.environ.get("PROMPT_NOTIFY_DELAY_S", "15"))
+    except ValueError:
+        delay = 15.0
+    pending: dict[str, tuple[float, int]] = {}  # hash -> (first_seen, initial_cursor)
+    engaged: set[str] = set()  # hashes where cursor moved during the window
+    decided: set[str] = set()  # hashes already notified or suppressed
+    log(f"👀 prompt watcher started (delay={delay:.1f}s)")
     while True:
         try:
             time.sleep(interval_s)
@@ -731,12 +745,27 @@ def watch_prompts(tmux_target: str, interval_s: float = 3.0) -> None:
                 continue
             result = detect_prompt(pane)
             if result is None:
-                last_hash = None  # Prompt cleared; arm for next appearance.
+                if pending or engaged or decided:
+                    pending.clear()
+                    engaged.clear()
+                    decided.clear()
                 continue
-            prompt_hash, preview = result
-            if prompt_hash == last_hash:
+            prompt_hash, preview, cursor_option = result
+            if prompt_hash in decided:
                 continue
-            last_hash = prompt_hash
+            if prompt_hash not in pending:
+                pending[prompt_hash] = (time.monotonic(), cursor_option)
+                continue
+            first_seen, initial_cursor = pending[prompt_hash]
+            if cursor_option != initial_cursor:
+                engaged.add(prompt_hash)
+            elapsed = time.monotonic() - first_seen
+            if elapsed < delay:
+                continue
+            decided.add(prompt_hash)
+            if prompt_hash in engaged:
+                log(f"🤫 suppressed notif (cursor moved during {delay:.1f}s window)")
+                continue
             body = "\n".join(preview)
             # Cap at ~1500 chars to stay well under Telegram's 4096 limit.
             if len(body) > 1500:

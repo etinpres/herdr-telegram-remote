@@ -7,6 +7,7 @@ A lightweight bot that lets you drive the Claude Code CLI on your Mac/Linux box 
 - Native slash command injection (`/ship`, `/compact`, `/cost`, etc.)
 - Screen capture as text + PNG (`/screen`, `/tail N`, `/screenshot`)
 - Remote answers to permission prompts (`/yes`, `/no`, `/1`, `/2`, ...)
+- **Smart prompt notifications** — when a prompt appears, no Telegram ping if you navigate options with arrow keys at the CLI; if you stay idle (= away), a notification fires after 15s ([details](#smart-prompt-notifications))
 - Dangerous commands (`/clear`, `/kill`, `/quit`) are guarded by a 60-second TTL confirm token
 - Automatic support for every installed skill (including plugin-style names like `/superpowers:write-plan`)
 
@@ -172,6 +173,21 @@ From Telegram, send `/help` to your bot. If the command list comes back as a rep
 | `/clear`, `/kill`, `/quit` | Dangerous — requires `/confirm <token>` within 60 seconds |
 | `/restart [x]` | Relaunch Claude Code in an exited pane (`x` = `--dangerously-skip-permissions` bypass mode) |
 | Any other `/...` | Forwarded verbatim to the Claude Code TUI; unknown commands return "Unknown command" |
+
+---
+
+## Smart Prompt Notifications
+
+The bot detects Claude Code permission prompts (`AskUserQuestion`, edit approvals, etc.) and pushes them to Telegram. To avoid noisy alerts when you're already at the CLI, a heuristic is applied:
+
+1. Prompt detected → notification is **deferred for 15 seconds**
+2. If during that window the `❯` cursor moves to a different option (e.g. you press up/down) → user is engaging at the CLI → **notification cancelled**
+3. If the cursor doesn't move and the prompt is still active after the window → user is away → **notification sent**
+4. Each prompt notifies at most once (a new prompt after you respond starts a fresh window)
+
+**Design principle**: zero false negatives — when you're truly away you can't press keys, so the notification always fires. The only downside is when you stop to think for >15s at the CLI you'll get one alert (which is actually useful when you parked a long task and walked away).
+
+Adjust the delay via `PROMPT_NOTIFY_DELAY_S` in `.env` (default 15, in seconds). After changing, restart with `launchctl kickstart -k gui/$(id -u)/com.$(whoami).tg-poll` (macOS) or `systemctl --user restart tg-poll` (Linux).
 
 ---
 

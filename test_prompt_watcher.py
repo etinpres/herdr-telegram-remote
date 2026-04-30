@@ -22,8 +22,9 @@ def test_detect_permission_prompt():
     )
     result = detect_prompt(pane)
     assert result is not None
-    prompt_hash, preview = result
+    prompt_hash, preview, cursor_option = result
     assert len(prompt_hash) == 12
+    assert cursor_option == 1
     joined = "\n".join(preview)
     assert "Do you want to make this edit" in joined
     assert "❯ 1. Yes" in joined
@@ -40,7 +41,7 @@ def test_detect_ask_user_question():
     )
     result = detect_prompt(pane)
     assert result is not None
-    _, preview = result
+    _, preview, _ = result
     assert "A) Full review" in "\n".join(preview)
 
 
@@ -58,17 +59,30 @@ def test_numbered_list_without_cursor_ignored():
 def test_same_prompt_produces_stable_hash():
     pane1 = "Q?\n❯ 1. Yes\n  2. No\n"
     pane2 = "different context above\n\nQ?\n❯ 1. Yes\n  2. No\n"
-    h1, _ = detect_prompt(pane1)
-    h2, _ = detect_prompt(pane2)
+    h1, _, _ = detect_prompt(pane1)
+    h2, _, _ = detect_prompt(pane2)
     assert h1 == h2, "hash must depend only on the option block"
 
 
 def test_different_options_produce_different_hash():
     pane1 = "❯ 1. Yes\n  2. No\n"
     pane2 = "❯ 1. Accept\n  2. Reject\n"
-    h1, _ = detect_prompt(pane1)
-    h2, _ = detect_prompt(pane2)
+    h1, _, _ = detect_prompt(pane1)
+    h2, _, _ = detect_prompt(pane2)
     assert h1 != h2
+
+
+def test_cursor_option_tracks_arrow_navigation():
+    """Cursor index must reflect which option is currently selected so
+    watch_prompts can detect arrow-key navigation between polls."""
+    pane1 = "Q?\n❯ 1. Yes\n  2. No\n  3. Maybe\n"
+    pane2 = "Q?\n  1. Yes\n❯ 2. No\n  3. Maybe\n"
+    pane3 = "Q?\n  1. Yes\n  2. No\n❯ 3. Maybe\n"
+    h1, _, c1 = detect_prompt(pane1)
+    h2, _, c2 = detect_prompt(pane2)
+    h3, _, c3 = detect_prompt(pane3)
+    assert c1 == 1 and c2 == 2 and c3 == 3
+    assert h1 == h2 == h3, "hash must be stable across cursor moves"
 
 
 def test_caret_greater_cursor_also_detected():
@@ -90,7 +104,7 @@ def test_divider_stops_context_scan():
     )
     result = detect_prompt(pane)
     assert result is not None
-    _, preview = result
+    _, preview, _ = result
     joined = "\n".join(preview)
     assert "The actual question text?" in joined
     assert "Previous bash call output" not in joined, (
@@ -111,7 +125,7 @@ def test_blank_line_alone_does_not_stop_context():
     )
     result = detect_prompt(pane)
     assert result is not None
-    _, preview = result
+    _, preview, _ = result
     joined = "\n".join(preview)
     assert "Question line 1" in joined
     assert "Question line 2" in joined
@@ -124,7 +138,7 @@ def test_context_capped_at_four_lines():
     )
     result = detect_prompt(pane)
     assert result is not None
-    _, preview = result
+    _, preview, _ = result
     joined = "\n".join(preview)
     assert "L1" in joined and "L4" in joined
     assert "L5" not in joined and "L6" not in joined
@@ -177,7 +191,7 @@ def test_blank_line_between_question_and_options_captured():
     )
     result = detect_prompt(pane)
     assert result is not None
-    _, preview = result
+    _, preview, _ = result
     joined = "\n".join(preview)
     assert "What do you want to do?" in joined
 
@@ -196,7 +210,7 @@ def test_options_with_descriptions_all_captured():
     )
     result = detect_prompt(pane)
     assert result is not None
-    _, preview = result
+    _, preview, _ = result
     joined = "\n".join(preview)
     for marker in ("Option A", "Option B", "Option C",
                    "details about A", "details about B", "details about C"):

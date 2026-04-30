@@ -7,6 +7,7 @@
 - 슬래시 명령(`/ship`, `/compact`, `/cost` 등) 네이티브 주입
 - 화면 캡처 텍스트 + PNG 전송 (`/screen`, `/tail N`, `/screenshot`)
 - 권한 프롬프트 원격 응답 (`/yes`, `/no`, `/1`, `/2`, ...)
+- **스마트 프롬프트 알림** — 프롬프트 떠도 CLI에서 화살표로 옵션 옮기면 알림 안 옴, 가만히 두면(=원격) 15초 후 알림 ([상세](#스마트-프롬프트-알림))
 - 위험 명령(`/clear`, `/kill`, `/quit`)은 60초 TTL 확인 토큰으로 보호
 - 설치된 모든 스킬(플러그인 포함 `/superpowers:write-plan` 같은 형식도) 자동 지원
 
@@ -172,6 +173,21 @@ ALLOWED_USER_IDS=123456789                    # 본인 user ID (콤마로 여러
 | `/clear`, `/kill`, `/quit` | 위험 — `/confirm <token>`으로 60초 내 승인 필요 |
 | `/restart [x]` | 종료된 pane에서 Claude Code 재기동 (`x` = `--dangerously-skip-permissions` bypass 모드) |
 | 그 외 `/...` | Claude Code TUI로 그대로 전달, 모르는 명령은 "Unknown command" |
+
+---
+
+## 스마트 프롬프트 알림
+
+봇은 Claude Code의 권한 프롬프트(`AskUserQuestion`, edit 승인 등)를 자동 감지해서 텔레그램으로 알림을 보냄. 다만 **CLI에 앉아있을 때 매번 알림이 와서 시끄러운 문제**를 해결하기 위해 휴리스틱이 들어가 있음:
+
+1. 프롬프트 감지 → 즉시 알림 안 보내고 기본 **15초 대기**
+2. 그 사이 화살표 키 등으로 `❯` 커서가 다른 옵션으로 이동하면 → "사용자가 CLI에서 직접 응답 중"으로 판단 → **알림 취소**
+3. 커서가 안 움직이고 프롬프트도 안 사라지면 → 외출 중으로 판단 → **알림 발송**
+4. 같은 프롬프트는 한 번만 알림 (응답 후 새 프롬프트는 처음부터 다시 카운트)
+
+**설계 원칙**: false negative(필요한데 안 옴) 절대 없음. 외출 시엔 키보드를 못 누르니 무조건 알림이 옴. 단점은 CLI에서 프롬프트 보고 15초 넘게 고민하면 알림이 한 번 오는 정도(긴 작업 걸어놓고 자리 비웠을 땐 오히려 알림이 도움됨).
+
+지연 시간 조정은 `.env`의 `PROMPT_NOTIFY_DELAY_S` (기본 15, 단위 초). 변경 후 `launchctl kickstart -k gui/$(id -u)/com.$(whoami).tg-poll` (macOS) 또는 `systemctl --user restart tg-poll` (Linux).
 
 ---
 
