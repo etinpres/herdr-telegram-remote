@@ -957,20 +957,33 @@ def main() -> None:
                 msg = u.get("message") or u.get("edited_message") or {}
                 text = msg.get("text") or msg.get("caption") or ""
                 photos = msg.get("photo")
+                doc = msg.get("document") or {}
 
-                # Photos still flow through the legacy prefixed path.
+                # 사진(및 이미지 document)은 tmux 여부와 무관하게 항상
+                # photos/ 에 저장 — 원격 Claude 세션이 디스크에서 직접 읽는다.
                 photo_paths: list[str] = []
-                if photos and tmux_target:
+                if photos:
                     best = photos[-1]
                     local = download_photo(token, best["file_id"])
                     if local:
                         photo_paths.append(local)
+                elif str(doc.get("mime_type", "")).startswith("image/"):
+                    local = download_photo(token, doc["file_id"])
+                    if local:
+                        photo_paths.append(local)
 
-                if photo_paths and tmux_target:
-                    parts = [f"[이미지: {p}]" for p in photo_paths]
-                    if text:
-                        parts.append(text)
-                    inject_to_claude(tmux_target, " ".join(parts))
+                if photo_paths:
+                    injected = False
+                    if tmux_target:
+                        parts = [f"[이미지: {p}]" for p in photo_paths]
+                        if text:
+                            parts.append(text)
+                        injected = inject_to_claude(tmux_target, " ".join(parts))
+                    if not injected:
+                        tg_reply(
+                            f"📥 이미지 저장됨: {photo_paths[0]}\n"
+                            "Claude 세션에서 \"텔레그램 사진 봐줘\"라고 하면 바로 봅니다."
+                        )
                     continue
 
                 if not text:
