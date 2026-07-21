@@ -18,6 +18,48 @@
 
 ---
 
+## AI에게 설치 맡기기 (추천)
+
+Codex 또는 Claude Code에 이 저장소 주소와 아래 프롬프트를 붙여넣으면,
+에이전트가 현재 환경을 확인하고 자동화할 수 있는 설치를 진행한다. BotFather,
+Telegram 토픽, 토큰 입력처럼 사람이 직접 해야 하는 단계에서는 한 단계씩
+안내하고 기다린다.
+
+```text
+아래 GitHub 저장소를 읽고 Herdr Telegram Remote를 설치해줘.
+
+https://github.com/etinpres/herdr-telegram-remote
+
+현재 운영체제와 Herdr 설치 상태부터 확인해. Herdr가 없다면 공식 설치법으로
+설치하고, Herdr 안에서 Codex 또는 Claude Code를 다시 실행해야 하는 시점에
+멈춰서 알려줘. 자동으로 가능한 저장소 clone, installer 실행, integration,
+백그라운드 서비스, doctor 검증은 직접 진행해줘.
+
+BotFather 봇 생성, 비공개 forum group의 Topics와 Manage Topics 설정처럼 내가
+Telegram 앱에서 해야 하는 작업은 한 단계씩 안내하고 내 확인을 기다려줘.
+개인 봇 채팅의 Threaded Mode는 대안으로 설명하되, 기본은 비공개 forum
+supergroup을 추천해줘.
+
+봇 토큰이나 chat/user ID를 이 대화에 붙여넣게 하지 마. 토큰은 로컬 .env에
+직접 입력하도록 정확한 파일 경로와 편집 방법만 알려주고, .env의 내용이나
+토큰을 읽거나 출력하지 마. 내가 저장했다고 확인하면 discover_chat.py로 ID를
+찾고 나머지 설정을 계속해줘.
+
+설치가 끝나면 doctor.py를 실행하고 Telegram의 /help, /panes, 실제 메시지
+왕복까지 검증해줘. 실패하면 추측하지 말고 현재 출력과 README의
+트러블슈팅을 근거로 원인을 확인해줘.
+```
+
+> **사람이 직접 해야 하는 것:** Telegram에서 봇·비공개 그룹을 만들고 Topics
+> 및 봇의 **Manage Topics** 권한을 켠 뒤, 토큰을 로컬 `.env`에 입력한다.
+> 토큰은 에이전트 대화, GitHub issue, 화면 녹화에 붙여넣지 않는다.
+
+Herdr가 이미 설치되어 있다면 Herdr pane에서 `codex` 또는 `claude`를 실행한
+뒤 위 프롬프트를 보내는 흐름이 가장 간단하다. 모든 명령을 직접 실행하려면
+[수동 설치](#설치-3분)로 이동한다.
+
+---
+
 ## 요구사항
 
 - macOS (launchd) 또는 Linux with systemd

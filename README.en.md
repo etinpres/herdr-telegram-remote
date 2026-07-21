@@ -18,6 +18,50 @@ A lightweight bot that lets you drive Codex and Claude Code panes in Herdr direc
 
 ---
 
+## Let your coding agent install it (recommended)
+
+Paste this repository URL and the prompt below into Codex or Claude Code. The
+agent checks the current environment and performs every automatable step. It
+pauses and guides you one step at a time for BotFather, Telegram topics, and
+secret entry that require a person.
+
+```text
+Read the repository below and install Herdr Telegram Remote.
+
+https://github.com/etinpres/herdr-telegram-remote
+
+Start by checking the operating system and whether Herdr is installed. If it is
+missing, use the official installation method, then stop and tell me when I must
+restart Codex or Claude Code inside Herdr. Perform the repository clone,
+installer, integrations, background service, and doctor checks yourself when
+they can be automated safely.
+
+Guide me one step at a time through work I must do in Telegram, including
+creating the bot with BotFather and configuring Topics plus the Manage Topics
+permission in a private forum group. Explain private-chat Threaded Mode as an
+alternative, but recommend a private forum supergroup by default.
+
+Never ask me to paste the bot token or chat/user IDs into this conversation.
+Tell me the exact local .env path and how to edit it, but do not read or print
+the .env contents or token. After I confirm that I saved the token locally, run
+discover_chat.py to find the IDs and continue the remaining setup.
+
+When installation is complete, run doctor.py and verify Telegram /help, /panes,
+and one real message round trip. If anything fails, inspect the current output
+and the README troubleshooting section instead of guessing.
+```
+
+> **Human-only steps:** create the Telegram bot and private group, enable Topics
+> and the bot's **Manage Topics** permission, then enter the token directly in
+> the local `.env`. Never paste the token into an agent chat, GitHub issue, or
+> screen recording.
+
+If Herdr is already installed, the smoothest path is to run `codex` or `claude`
+inside a Herdr pane and send the prompt above. To run every command yourself,
+continue with the [manual install](#install-3-minutes).
+
+---
+
 ## Requirements
 
 - macOS (launchd) or Linux with systemd
