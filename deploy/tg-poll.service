@@ -10,8 +10,10 @@ ExecStart=__PYTHON__ __INSTALL_DIR__/tg_poll.py
 WorkingDirectory=__INSTALL_DIR__
 Restart=on-failure
 RestartSec=5
-StandardOutput=append:__INSTALL_DIR__/systemd.out.log
-StandardError=append:__INSTALL_DIR__/systemd.err.log
+# Operational events are already written to the private, rotating poll.log.
+# Keep fatal stderr in journald, which has system-managed retention.
+StandardOutput=null
+StandardError=journal
 
 # Hardening
 NoNewPrivileges=true

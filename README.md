@@ -197,6 +197,7 @@ COMPLETION_NOTIFY_MIN_S=300                   # 이 시간 이상 작업 완료 
 BRIEFING_FALLBACK_DELAY_S=30                  # 브리핑 누락 시에만 작업 시작 확인
 STORE_INBOX=0                                 # Telegram 원문 로컬 저장(기본 꺼짐)
 LOG_MESSAGE_PREVIEW=0                         # 로그에 메시지 앞부분 저장(기본 꺼짐)
+PHOTO_MAX_BYTES=20971520                      # 이미지 한 개의 로컬 저장 상한(20 MiB)
 ALLOWED_USER_IDS=123456789                    # 본인 user ID (콤마로 여러 명)
 ```
 
@@ -429,8 +430,10 @@ install.sh가 `command -v python3` 결과를 plist에 박기 때문에 Homebrew 
 - `TELEGRAM_CHAT_ID`와 `ALLOWED_USER_IDS`를 모두 검사하며 등록되지 않은 chat/sender는 **무응답 fail-secure**
 - `.env`는 `chmod 600`, git `.gitignore`에 포함
 - poller 시작 시 `inbox.jsonl`, `state.json`, `outbound.jsonl`, `briefings.jsonl`, `topics.json`, `pending.json`, 로그를 `600`, `photos/`를 `700`, 저장된 사진을 `600`으로 강제한다.
-- 위험 명령은 UUID 토큰 + 60초 TTL로 실수 방지
+- 위험 명령은 요청 Telegram 계정에 귀속된 UUID 토큰 + 60초 TTL로 실수 방지
 - 기본은 Telegram 원문·메시지 미리보기를 로컬에 저장하지 않음 (`STORE_INBOX=0`, `LOG_MESSAGE_PREVIEW=0`)
+- 원문·미리보기 보존을 켜도 chat/user 인증을 통과한 update만 기록하며, slash 인자는 항상 로그에서 숨김
+- Telegram 이미지 다운로드는 `PHOTO_MAX_BYTES`(기본 20 MiB)로 제한
 - accept-all은 `ALLOW_ANY=1`과 `I_UNDERSTAND_ALLOW_ANY=1`을 모두 써야만 작동하고, `/restart x` 권한 우회 재기동도 별도 확인을 요구함
 - macOS `/screenshot`은 화면 녹화 권한 필요 — [macOS 추가 설정](#macos-추가-설정) 참고
 
@@ -444,7 +447,7 @@ install.sh가 `command -v python3` 결과를 plist에 박기 때문에 Homebrew 
 |------|------|------|
 | 봇이 답장 안 함 | `ALLOWED_USER_IDS` 누락 | `.env` 확인 후 서비스 재기동 |
 | `/screenshot` 실패 | 스크린 녹화 권한 (macOS) / 도구 없음 (Linux) | macOS 권한 부여 / `sudo apt install grim` 등 |
-| 서비스 죽어있음 (macOS) | launchd 기동 실패 | `launchctl kickstart -k gui/$(id -u)/com.$(whoami).tg-poll`, 로그는 `launchd.err.log` |
+| 서비스 죽어있음 (macOS) | launchd 기동 실패 | `launchctl kickstart -k gui/$(id -u)/com.$(whoami).tg-poll`, 운영 로그는 `poll.log` |
 | 서비스 죽어있음 (Linux) | systemd 기동 실패 | `systemctl --user status tg-poll`, `journalctl --user -u tg-poll` |
 | 명령이 안 들어감 | 선택한 pane이 닫힘 또는 Herdr session 불일치 | `/panes` 후 `/use <pane-id>`, `.env`의 `HERDR_SESSION` 확인 |
 

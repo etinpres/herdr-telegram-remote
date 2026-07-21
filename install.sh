@@ -171,7 +171,7 @@ install_macos() {
   launchctl kickstart -k "gui/$(id -u)/${label}"
 
   green "Installed ${label} (launchd)."
-  info  "Logs: ${SCRIPT_DIR}/launchd.out.log"
+  info  "Logs: ${SCRIPT_DIR}/poll.log"
   info  "Restart: launchctl kickstart -k gui/\$(id -u)/${label}"
 }
 
@@ -212,7 +212,7 @@ install_linux() {
   fi
 
   green "Installed tg-poll.service (systemd --user)."
-  info  "Logs: ${SCRIPT_DIR}/systemd.out.log  (or: journalctl --user -u tg-poll -f)"
+  info  "Logs: ${SCRIPT_DIR}/poll.log  (fatal stderr: journalctl --user -u tg-poll -f)"
   info  "Restart: systemctl --user restart tg-poll"
 }
 

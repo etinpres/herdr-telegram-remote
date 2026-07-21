@@ -2,6 +2,17 @@
 
 All notable changes are documented here.
 
+## 0.1.0-beta.4 - 2026-07-21
+
+- Bound dangerous-command confirmations to the Telegram account that requested
+  them, including tokenless confirmation selection.
+- Moved optional raw-update and message-preview retention behind both chat and
+  user authorization gates, and hid slash-command arguments from every log.
+- Added a configurable 20 MiB local cap for Telegram image downloads.
+- Stopped unbounded launchd/systemd append logs; operational events remain in
+  the private rotating `poll.log`, while Linux fatal stderr uses journald.
+- Added repository security automation and documented the hardened defaults.
+
 ## 0.1.0-beta.3 - 2026-07-21
 
 - Serialized delivery-marker rotation and appends with a cross-process file

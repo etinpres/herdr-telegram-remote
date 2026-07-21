@@ -195,7 +195,9 @@ def _save_pending(data: dict) -> None:
     # accidentally racing the launchd instance.
     tmp = PENDING_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+    tmp.chmod(0o600)
     os.replace(tmp, PENDING_FILE)
+    PENDING_FILE.chmod(0o600)
 
 
 def _prune(data: dict, now: float) -> dict:
@@ -204,7 +206,7 @@ def _prune(data: dict, now: float) -> dict:
 
 def _store_pending(token: str, command: str, now: float,
                    target_pane_id: str = "", *, action: str = "",
-                   payload: str = "") -> None:
+                   payload: str = "", requester_user_id: str = "") -> None:
     data = _prune(_load_pending(), now)
     data[token] = {
         "command": command,
@@ -212,6 +214,7 @@ def _store_pending(token: str, command: str, now: float,
         "target_pane_id": target_pane_id,
         "action": action,
         "payload": payload,
+        "requester_user_id": requester_user_id,
     }
     _save_pending(data)
 
@@ -226,7 +229,8 @@ def _consume_pending(token: str, now: float) -> dict | None:
 # --- Dispatch ---
 
 def dispatch(text: str, now: float | None = None,
-             target_pane_id: str = "") -> CommandResult:
+             target_pane_id: str = "",
+             requester_user_id: str = "") -> CommandResult:
     """Classify inbound Telegram text into an action for the poller."""
     text = (text or "").strip()
     if not text or not text.startswith("/"):
@@ -244,12 +248,28 @@ def dispatch(text: str, now: float | None = None,
         token = rest.strip()
         if not token:
             data = _prune(_load_pending(), ts)
-            if not data:
+            eligible = {
+                key: entry for key, entry in data.items()
+                if not entry.get("requester_user_id")
+                or str(entry.get("requester_user_id")) == requester_user_id
+            }
+            if not eligible:
                 return CommandResult(
                     action="status_reply",
-                    reply_text="❌ 확인할 pending 명령 없음",
+                    reply_text="❌ 이 계정이 확인할 pending 명령 없음",
                 )
-            token = max(data, key=lambda k: data[k].get("expires_at", 0))
+            token = max(
+                eligible,
+                key=lambda key: eligible[key].get("expires_at", 0),
+            )
+        pending = _prune(_load_pending(), ts).get(token)
+        if pending is not None:
+            expected_user_id = str(pending.get("requester_user_id") or "")
+            if expected_user_id and expected_user_id != requester_user_id:
+                return CommandResult(
+                    action="status_reply",
+                    reply_text="❌ 이 명령을 요청한 Telegram 계정만 승인할 수 있음",
+                )
         entry = _consume_pending(token, ts)
         if entry is None:
             return CommandResult(
@@ -288,7 +308,13 @@ def dispatch(text: str, now: float | None = None,
                 reply_text="❌ 선택된 pane 없음. 먼저 /panes 후 /use <pane-id>.",
             )
         token = f"{cmd[1:]}-{uuid.uuid4().hex[:6]}"
-        _store_pending(token, text, ts, target_pane_id)
+        _store_pending(
+            token,
+            text,
+            ts,
+            target_pane_id,
+            requester_user_id=requester_user_id,
+        )
         return CommandResult(
             action="confirm_required",
             pending_token=token,
@@ -322,7 +348,10 @@ def dispatch(text: str, now: float | None = None,
         return CommandResult(
             action="targeted",
             payload=target_and_message[1],
-            metadata={"selector": target_and_message[0]},
+            metadata={
+                "selector": target_and_message[0],
+                "requester_user_id": requester_user_id,
+            },
         )
 
     # 3c. /restart [agent] — re-launch an agent in the selected pane.
@@ -348,6 +377,7 @@ def dispatch(text: str, now: float | None = None,
                 target_pane_id,
                 action="restart_agent",
                 payload="claude_bypass",
+                requester_user_id=requester_user_id,
             )
             return CommandResult(
                 action="confirm_required",

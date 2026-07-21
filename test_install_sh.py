@@ -111,6 +111,10 @@ def test_macos_service_template_uses_actual_clone_path(tmp_path):
     assert str(clone / "tg_poll.py") in text
     assert "__INSTALL_DIR__" not in text
     assert "__PYTHON__" not in text
+    assert "StandardOutPath" not in text
+    assert "StandardErrorPath" not in text
+    assert "launchd.out.log" not in text
+    assert "launchd.err.log" not in text
 
 
 def test_linux_service_template_uses_actual_clone_path(tmp_path):
@@ -143,3 +147,6 @@ def test_linux_service_template_uses_actual_clone_path(tmp_path):
     assert str(clone / "tg_poll.py") in text
     assert "__INSTALL_DIR__" not in text
     assert "__PYTHON__" not in text
+    assert "StandardOutput=null" in text
+    assert "StandardError=journal" in text
+    assert "append:" not in text

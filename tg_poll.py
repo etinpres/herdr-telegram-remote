@@ -173,6 +173,8 @@ LOG_MAX_BYTES = 5 * 1024 * 1024   # 5 MB per file
 LOG_KEEP_ROTATIONS = 3            # keep .1, .2, .3
 PHOTO_MAX_AGE_SECONDS = 7 * 24 * 3600  # screenshots older than 7 days
 PHOTO_DOWNLOAD_TIMEOUT_S = 15
+PHOTO_MAX_BYTES = 20 * 1024 * 1024
+PHOTO_DOWNLOAD_CHUNK_BYTES = 64 * 1024
 INTERACTIVE_SCREEN_DELAY_S = 0.8
 INTERACTIVE_SCREEN_LINES = 12
 
@@ -394,7 +396,9 @@ def inject_to_agent(transport: HerdrTransport, pane_id: str, text: str) -> bool:
 def send_raw_slash(transport: HerdrTransport, pane_id: str, text: str) -> bool:
     try:
         transport.send_prompt(pane_id, text)
-        log(f"🔑 raw_inject {pane_id} → {text}")
+        command, _, arguments = text.partition(" ")
+        argument_note = " (arguments hidden)" if arguments else ""
+        log(f"🔑 raw_inject {pane_id} → {command[:80]}{argument_note}")
         return True
     except HerdrError as e:
         log(f"⚠️ raw_inject failed ({pane_id}): {e}")
@@ -443,7 +447,9 @@ def tg_reply(
             args.append("--briefing")
         if completion:
             args.append("--completion")
-        subprocess.run(args, check=True, timeout=15)
+        subprocess.run(
+            args, check=True, timeout=15, capture_output=True, text=True,
+        )
         return True
     except Exception as e:
         log(f"⚠️ tg_reply failed: {e}")
@@ -1502,19 +1508,27 @@ def send_screen_png(terminal_app: str = "") -> None:
         tg_reply(msg)
         return
     try:
-        subprocess.run(cmd, check=True, timeout=10)
+        subprocess.run(cmd, check=True, timeout=10, capture_output=True, text=True)
         out.chmod(0o600)
         args = [str(TG_NOTIFY), f"📸 screenshot ({scope})", "--photo", str(out)]
         message_thread_id = _current_reply_thread()
         if message_thread_id:
             args.extend(["--thread_id", str(message_thread_id)])
-        subprocess.run(args, check=True, timeout=20)
+        subprocess.run(
+            args, check=True, timeout=20, capture_output=True, text=True,
+        )
     except Exception as e:
         log(f"⚠️ screen_png failed ({scope}): {e}")
         tg_reply(f"❌ screenshot 실패: {e}")
 
 
-def download_photo(token: str, file_id: str, file_unique_id: str = "") -> str | None:
+def download_photo(
+    token: str,
+    file_id: str,
+    file_unique_id: str = "",
+    *,
+    max_bytes: int = PHOTO_MAX_BYTES,
+) -> str | None:
     """Telegram getFile API로 사진 다운로드, 로컬 경로 반환."""
     photos_dir = BASE_DIR / "photos"
     photos_dir.mkdir(mode=0o700, exist_ok=True)
@@ -1539,7 +1553,22 @@ def download_photo(token: str, file_id: str, file_unique_id: str = "") -> str | 
         with urllib.request.urlopen(
             download_request, timeout=PHOTO_DOWNLOAD_TIMEOUT_S
         ) as response, temp_path.open("wb") as output:
-            shutil.copyfileobj(response, output)
+            raw_length = getattr(response, "headers", {}).get("Content-Length")
+            if raw_length and int(raw_length) > max_bytes:
+                raise ValueError(
+                    f"Telegram image exceeds local limit ({max_bytes} bytes)"
+                )
+            total = 0
+            while True:
+                chunk = response.read(PHOTO_DOWNLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise ValueError(
+                        f"Telegram image exceeds local limit ({max_bytes} bytes)"
+                    )
+                output.write(chunk)
         temp_path.chmod(0o600)
         os.replace(temp_path, local_path)
         local_path.chmod(0o600)
@@ -1801,7 +1830,13 @@ def handle_command_result(result: CommandResult, transport: HerdrTransport,
         except (PaneNotFound, PaneAmbiguous, HerdrError) as e:
             tg_reply(f"❌ /at 대상 선택 실패: {e}")
             return
-        nested = dispatch(result.payload, target_pane_id=choice.pane_id)
+        nested = dispatch(
+            result.payload,
+            target_pane_id=choice.pane_id,
+            requester_user_id=str(
+                result.metadata.get("requester_user_id") or ""
+            ),
+        )
         if nested.action in ("pane_select", "pane_list", "pane_current", "targeted"):
             tg_reply("❌ /at 뒤에는 pane 명령이 아닌 메시지나 에이전트 명령을 사용해.")
             return
@@ -2040,6 +2075,16 @@ def main() -> None:
     )
     store_inbox = env.get("STORE_INBOX", "0").strip() == "1"
     log_message_preview = env.get("LOG_MESSAGE_PREVIEW", "0").strip() == "1"
+    try:
+        photo_max_bytes = int(
+            env.get("PHOTO_MAX_BYTES", str(PHOTO_MAX_BYTES)).strip()
+        )
+    except ValueError:
+        log("❌ PHOTO_MAX_BYTES must be a positive integer")
+        sys.exit(2)
+    if photo_max_bytes < 1:
+        log("❌ PHOTO_MAX_BYTES must be a positive integer")
+        sys.exit(2)
     allowed_ids = parse_allowed_ids(env)
     state = load_state()
     state.setdefault("last_update_id", 0)
@@ -2103,29 +2148,32 @@ def main() -> None:
             for u in updates:
                 message_thread_id = _message_thread_id(u)
                 _set_reply_thread(message_thread_id)
-                if store_inbox:
-                    append_inbox(u)
                 state["last_update_id"] = max(state["last_update_id"], u["update_id"])
-                summary = (
-                    extract_summary(u)
-                    if log_message_preview else extract_private_summary(u)
-                )
-                log(f"📥 update_id={u['update_id']} — {summary}")
 
                 # After migration to a private forum group, ignore the old
                 # one-to-one bot chat (and every unrelated chat) completely.
                 # This keeps a stale private-chat message from being injected
                 # into a Herdr pane or answered in the configured group.
                 if chat_id_of(u) != chat_id:
-                    log(f"🚫 blocked chat_id={chat_id_of(u)!r}")
+                    log("🚫 blocked update from unrelated chat")
                     continue
 
                 # Allowlist gate. Empty `allowed_ids` only reaches here if
                 # Empty allowlist reaches here only after both accept-all
                 # acknowledgement flags passed environment parsing.
                 if allowed_ids and user_id_of(u) not in allowed_ids:
-                    log(f"🚫 blocked user_id={user_id_of(u)!r}")
+                    log("🚫 blocked update from unauthorized user")
                     continue
+
+                # Retention and message previews happen only after both the
+                # configured-chat and allowed-user gates have passed.
+                if store_inbox:
+                    append_inbox(u)
+                summary = (
+                    extract_summary(u)
+                    if log_message_preview else extract_private_summary(u)
+                )
+                log(f"📥 update_id={u['update_id']} — {summary}")
 
                 callback = u.get("callback_query") or {}
                 if callback:
@@ -2158,6 +2206,7 @@ def main() -> None:
                         token,
                         best["file_id"],
                         str(best.get("file_unique_id") or ""),
+                        max_bytes=photo_max_bytes,
                     )
                     if local:
                         photo_paths.append(local)
@@ -2166,6 +2215,7 @@ def main() -> None:
                         token,
                         doc["file_id"],
                         str(doc.get("file_unique_id") or ""),
+                        max_bytes=photo_max_bytes,
                     )
                     if local:
                         photo_paths.append(local)
@@ -2195,6 +2245,7 @@ def main() -> None:
                     target_pane_id=(
                         topic_pane_id or _active_pane_id(state, transport)
                     ),
+                    requester_user_id=user_id_of(u),
                 )
                 handle_command_result(
                     result,

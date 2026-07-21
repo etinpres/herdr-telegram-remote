@@ -85,6 +85,47 @@ def test_download_photo_uses_collision_resistant_name_timeout_and_permissions(
     )
 
 
+def test_download_photo_rejects_stream_over_local_size_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(poll, "BASE_DIR", tmp_path)
+    messages = []
+    monkeypatch.setattr(poll, "log", messages.append)
+    responses = iter([
+        io.BytesIO(json.dumps({
+            "ok": True,
+            "result": {"file_path": "photos/oversize.jpg"},
+        }).encode("utf-8")),
+        io.BytesIO(b"123456"),
+    ])
+    monkeypatch.setattr(
+        poll.urllib.request,
+        "urlopen",
+        lambda _request, timeout: next(responses),
+    )
+
+    result = poll.download_photo("token", "file-id", max_bytes=5)
+
+    assert result is None
+    assert not list((tmp_path / "photos").glob("*.tmp"))
+    assert not list((tmp_path / "photos").glob("telegram-*"))
+    assert any("exceeds local limit" in message for message in messages)
+
+
+def test_raw_slash_log_hides_arguments(monkeypatch):
+    transport = FakeTransport()
+    messages = []
+    monkeypatch.setattr(poll, "log", messages.append)
+
+    assert poll.send_raw_slash(
+        transport,
+        "w1:p1",
+        "/config secret-token-value",
+    )
+
+    assert transport.sent[-1] == ("w1:p1", "/config secret-token-value")
+    assert any("/config (arguments hidden)" in message for message in messages)
+    assert all("secret-token-value" not in message for message in messages)
+
+
 def test_save_state_is_atomic_and_private(tmp_path, monkeypatch):
     state_file = tmp_path / "state.json"
     monkeypatch.setattr(poll, "STATE_FILE", state_file)

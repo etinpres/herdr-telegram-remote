@@ -25,12 +25,6 @@
     <key>KeepAlive</key>
     <true/>
 
-    <key>StandardOutPath</key>
-    <string>__INSTALL_DIR__/launchd.out.log</string>
-
-    <key>StandardErrorPath</key>
-    <string>__INSTALL_DIR__/launchd.err.log</string>
-
     <key>ThrottleInterval</key>
     <integer>5</integer>
 </dict>

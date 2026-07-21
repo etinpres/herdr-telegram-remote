@@ -21,8 +21,8 @@ settings. Do not use this tool for material that must not enter Telegram.
 - `pending.json`: short-lived dangerous-command confirmations
 - `outbound.jsonl` and `briefings.jsonl`: delivery timestamps and pane IDs, not
   message bodies
-- `poll.log` plus service logs: operational events; message previews are off by
-  default
+- `poll.log`: private rotating operational events; message previews are off by
+  default and slash-command arguments are never recorded
 - `photos/`: downloaded Telegram images and requested screenshots
 - `inbox.jsonl`: full Telegram updates only when `STORE_INBOX=1`
 
@@ -33,8 +33,9 @@ Logs rotate at 5 MiB with three retained rotations.
 ## Privacy-first defaults
 
 `STORE_INBOX=0` avoids retaining raw updates. `LOG_MESSAGE_PREVIEW=0` records
-only update types rather than sender names or message text. Enable either only
-when debugging and remove the resulting files afterward.
+only update types rather than sender names or message text. Both retention paths
+run only after the configured chat and allowed-user checks pass. Enable either
+only when debugging and remove the resulting files afterward.
 
 ## Deletion
 

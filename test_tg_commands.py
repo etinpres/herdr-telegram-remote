@@ -319,6 +319,54 @@ def test_confirm_is_single_use(tmp_path, monkeypatch):
     assert r3.action == "status_reply"  # token already consumed
 
 
+def test_confirm_is_bound_to_requesting_telegram_user(tmp_path, monkeypatch):
+    monkeypatch.setattr(tc, "PENDING_FILE", tmp_path / "pending.json")
+    requested = dispatch(
+        "/clear",
+        now=100,
+        target_pane_id="w1:p1",
+        requester_user_id="111",
+    )
+
+    rejected = dispatch(
+        f"/confirm {requested.pending_token}",
+        now=101,
+        requester_user_id="222",
+    )
+    confirmed = dispatch(
+        f"/confirm {requested.pending_token}",
+        now=102,
+        requester_user_id="111",
+    )
+
+    assert rejected.action == "status_reply"
+    assert "요청한 Telegram 계정만" in rejected.reply_text
+    assert confirmed.action == "raw_inject"
+    assert confirmed.payload == "/clear"
+    assert tc.PENDING_FILE.stat().st_mode & 0o777 == 0o600
+
+
+def test_tokenless_confirm_only_selects_same_users_pending(tmp_path, monkeypatch):
+    monkeypatch.setattr(tc, "PENDING_FILE", tmp_path / "pending.json")
+    dispatch(
+        "/clear",
+        now=100,
+        target_pane_id="w1:p1",
+        requester_user_id="111",
+    )
+    dispatch(
+        "/logout",
+        now=101,
+        target_pane_id="w1:p2",
+        requester_user_id="222",
+    )
+
+    confirmed = dispatch("/confirm", now=102, requester_user_id="111")
+
+    assert confirmed.action == "raw_inject"
+    assert confirmed.payload == "/clear"
+
+
 # --- Task 6: /help ---
 
 def test_help_returns_status_reply():

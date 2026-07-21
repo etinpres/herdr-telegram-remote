@@ -197,6 +197,7 @@ COMPLETION_NOTIFY_MIN_S=300                   # notify after work of at least th
 BRIEFING_FALLBACK_DELAY_S=30                  # work-start fallback only when a briefing is missed
 STORE_INBOX=0                                 # persist raw Telegram updates locally (off by default)
 LOG_MESSAGE_PREVIEW=0                         # log sender/message previews (off by default)
+PHOTO_MAX_BYTES=20971520                      # per-image local storage limit (20 MiB)
 ALLOWED_USER_IDS=123456789                    # your user ID (comma-separated for multiple)
 ```
 
@@ -432,8 +433,10 @@ The rule: grant permission to **the binary the plist actually executes**.
 - Both `TELEGRAM_CHAT_ID` and `ALLOWED_USER_IDS` are checked; other chats and senders are silently rejected
 - `.env` is `chmod 600` and included in `.gitignore`
 - On startup, the poller enforces mode `600` on inbox/state/outbound/briefings/topics/pending/log files, `700` on `photos/`, and `600` on saved images.
-- Dangerous commands are gated by a UUID token with a 60-second TTL to prevent misfires
+- Dangerous commands are gated by a requesting-account-bound UUID token with a 60-second TTL
 - Raw Telegram updates and message previews are not retained by default (`STORE_INBOX=0`, `LOG_MESSAGE_PREVIEW=0`)
+- Even when retention is enabled, only updates that pass both chat/user gates are recorded; slash arguments are always hidden from logs
+- Telegram image downloads are capped by `PHOTO_MAX_BYTES` (20 MiB by default)
 - Accept-all mode requires both `ALLOW_ANY=1` and `I_UNDERSTAND_ALLOW_ANY=1`; `/restart x` also requires a separate confirmation
 - `/screenshot` on macOS requires Screen Recording permission — see [macOS Additional Setup](#macos-additional-setup)
 
@@ -447,7 +450,7 @@ See [PRIVACY.md](PRIVACY.md) for local/Telegram retention boundaries and [SECURI
 |---------|-------|-----|
 | Bot doesn't reply | `ALLOWED_USER_IDS` missing | Check `.env` and restart the service |
 | `/screenshot` fails | Screen Recording permission (macOS) / missing tool (Linux) | Grant macOS permission / `sudo apt install grim` etc. |
-| Service is down (macOS) | launchd failed to start | `launchctl kickstart -k gui/$(id -u)/com.$(whoami).tg-poll`; logs at `launchd.err.log` |
+| Service is down (macOS) | launchd failed to start | `launchctl kickstart -k gui/$(id -u)/com.$(whoami).tg-poll`; operational logs are in `poll.log` |
 | Service is down (Linux) | systemd failed to start | `systemctl --user status tg-poll`, `journalctl --user -u tg-poll` |
 | Commands aren't landing | Selected pane closed or wrong Herdr session | Send `/panes`, then `/use <pane-id>`; check `HERDR_SESSION` |
 
