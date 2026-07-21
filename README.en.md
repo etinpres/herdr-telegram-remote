@@ -2,6 +2,8 @@
 
 English | **[한국어](README.md)**
 
+> **New to Herdr?** Herdr is an agent-focused terminal multiplexer that runs and keeps multiple terminals and coding agents in panes. This project connects those panes to Telegram.
+
 A lightweight bot that lets you drive Codex and Claude Code panes in Herdr directly from Telegram on your phone.
 
 > **Beta:** the bot UI is currently Korean-first. Both Codex and Claude Code are supported; tmux is not.

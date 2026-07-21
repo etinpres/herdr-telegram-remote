@@ -2,6 +2,8 @@
 
 **[English](README.en.md)** | 한국어
 
+> **Herdr를 처음 본다면:** Herdr는 여러 터미널과 코딩 에이전트를 pane(분할 작업창) 단위로 실행·유지하는 에이전트 중심 터미널 멀티플렉서다. 이 프로젝트는 그 pane을 Telegram과 연결한다.
+
 외출 중에도 스마트폰 텔레그램에서 Herdr에 열린 Codex·Claude Code pane을 직접 제어하는 경량 봇.
 
 > **Beta:** 현재 봇 UI는 한국어 우선이다. Codex와 Claude Code를 모두 지원하며 tmux는 지원하지 않는다.
