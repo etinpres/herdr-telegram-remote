@@ -20,4 +20,6 @@ __pycache__/
 *.log
 *.log.*
 *.jsonl.*
+*.tmp
+*.lock
 *.herdr-tg-backup-*

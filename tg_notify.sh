@@ -200,13 +200,16 @@ else
   MARKER_PATH="${OUTBOUND_PATH}"
 fi
 if [ -n "$MARKER_PATH" ]; then
-python3 - "$TEXT" "${MARKER_PATH}" "${THREAD_ID}" <<'PY'
-import json
+python3 - "$TEXT" "${MARKER_PATH}" "${THREAD_ID}" "$SCRIPT_DIR" <<'PY'
 import re
 import sys
 import time
+from pathlib import Path
 
-text, path, raw_thread_id = sys.argv[1], sys.argv[2], sys.argv[3]
+text, path, raw_thread_id, script_dir = sys.argv[1:5]
+sys.path.insert(0, script_dir)
+from marker_store import append_marker
+
 match = re.match(r"^\[([^\]\s]+)\s+·\s+[^\]]+\]", text)
 if match:
     entry = {
@@ -215,21 +218,7 @@ if match:
     }
     if raw_thread_id:
         entry["thread_id"] = int(raw_thread_id)
-    marker = __import__("pathlib").Path(path)
-    max_bytes = 5 * 1024 * 1024
-    keep = 3
-    if marker.exists() and marker.stat().st_size >= max_bytes:
-        oldest = marker.with_suffix(marker.suffix + f".{keep}")
-        oldest.unlink(missing_ok=True)
-        for index in range(keep - 1, 0, -1):
-            source = marker.with_suffix(marker.suffix + f".{index}")
-            target = marker.with_suffix(marker.suffix + f".{index + 1}")
-            if source.exists():
-                source.replace(target)
-        marker.replace(marker.with_suffix(marker.suffix + ".1"))
-    with marker.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
-    marker.chmod(0o600)
+    append_marker(Path(path), entry)
 PY
 fi
 

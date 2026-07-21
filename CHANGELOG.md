@@ -2,6 +2,16 @@
 
 All notable changes are documented here.
 
+## 0.1.0-beta.3 - 2026-07-21
+
+- Serialized delivery-marker rotation and appends with a cross-process file
+  lock, preventing rare duplicate notifications at the rotation boundary.
+- Searched current and rotated marker generations when suppressing fallback or
+  completion alerts.
+- Ignored crash-leftover `*.tmp` files and runtime `*.lock` files.
+- Made `doctor.py` inspect the Python interpreter configured for the actual
+  launchd or systemd poller service, not only the interactive shell.
+
 ## 0.1.0-beta.2 - 2026-07-21
 
 - Prevented Telegram photo overwrites with collision-resistant names, bounded

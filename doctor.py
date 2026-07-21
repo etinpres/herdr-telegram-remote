@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
+import plistlib
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -18,6 +21,7 @@ from env_utils import load_env_file
 
 BASE_DIR = Path(__file__).resolve().parent
 MIN_HERDR = (0, 7, 4)
+MIN_PYTHON = (3, 10, 0)
 
 
 def load_env(path: Path) -> dict[str, str]:
@@ -33,6 +37,75 @@ def parse_version(text: str) -> tuple[int, int, int] | None:
 
 def run(command: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, capture_output=True, text=True, timeout=10)
+
+
+def daemon_python_from_service(
+    *,
+    platform_name: str | None = None,
+    home: Path | None = None,
+    username: str | None = None,
+) -> str:
+    """Return the interpreter configured for the installed background service."""
+    platform_name = platform_name or sys.platform
+    home = home or Path.home()
+    username = username or getpass.getuser()
+    if platform_name == "darwin":
+        plist_path = (
+            home / "Library" / "LaunchAgents" / f"com.{username}.tg-poll.plist"
+        )
+        try:
+            with plist_path.open("rb") as handle:
+                arguments = plistlib.load(handle).get("ProgramArguments") or []
+        except (FileNotFoundError, OSError, plistlib.InvalidFileException):
+            return ""
+        return str(arguments[0]) if arguments else ""
+
+    unit_path = home / ".config" / "systemd" / "user" / "tg-poll.service"
+    try:
+        lines = unit_path.read_text(encoding="utf-8").splitlines()
+    except (FileNotFoundError, OSError):
+        return ""
+    exec_start = next(
+        (line.split("=", 1)[1] for line in lines if line.startswith("ExecStart=")),
+        "",
+    )
+    try:
+        arguments = shlex.split(exec_start)
+    except ValueError:
+        return ""
+    return arguments[0] if arguments else ""
+
+
+def check_daemon_python(
+    report: "Report",
+    *,
+    platform_name: str | None = None,
+    home: Path | None = None,
+    username: str | None = None,
+) -> None:
+    interpreter = daemon_python_from_service(
+        platform_name=platform_name,
+        home=home,
+        username=username,
+    )
+    if not interpreter:
+        report.warn("tg_poll service interpreter could not be determined")
+        return
+    try:
+        result = run([interpreter, "--version"])
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        report.warn(f"tg_poll service Python could not be executed: {interpreter} ({exc})")
+        return
+    version_text = result.stdout + result.stderr
+    version = parse_version(version_text)
+    if result.returncode == 0 and version and version >= MIN_PYTHON:
+        report.ok(f"tg_poll service Python {'.'.join(map(str, version))} ({interpreter})")
+        return
+    shown = ".".join(map(str, version)) if version else "unknown"
+    report.warn(
+        f"tg_poll service uses Python {shown} at {interpreter}; "
+        "project support target is 3.10+"
+    )
 
 
 def telegram_call(token: str, method: str, params: dict[str, str] | None = None) -> dict:
@@ -102,6 +175,7 @@ def main() -> int:
         report.ok(f"Python {sys.version.split()[0]}")
     else:
         report.fail("Python 3.10 or newer is required")
+    check_daemon_python(report)
 
     herdr = shutil_which("herdr")
     if not herdr:

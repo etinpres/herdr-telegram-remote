@@ -153,6 +153,7 @@ HTTP_TIMEOUT = LONG_POLL_TIMEOUT + 10
 sys.path.insert(0, str(BASE_DIR))
 from tg_commands import DEFAULT_TAIL_LINES, CommandResult, dispatch  # noqa: E402
 from env_utils import load_env_file  # noqa: E402
+from marker_store import marker_sent_since  # noqa: E402
 from herdr_transport import (  # noqa: E402
     HerdrError,
     HerdrTransport,
@@ -1170,21 +1171,7 @@ def _marker_sent_since(
     path: Path,
 ) -> bool:
     """Return whether tg_notify delivered this pane's marked message."""
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()[-200:]
-    except (FileNotFoundError, OSError):
-        return False
-    for line in reversed(lines):
-        try:
-            entry = json.loads(line)
-            timestamp = float(entry.get("timestamp", 0))
-        except (json.JSONDecodeError, TypeError, ValueError):
-            continue
-        if timestamp < since_epoch:
-            break
-        if entry.get("pane_id") == pane_id:
-            return True
-    return False
+    return marker_sent_since(path, pane_id, since_epoch)
 
 
 def _outbound_sent_since(

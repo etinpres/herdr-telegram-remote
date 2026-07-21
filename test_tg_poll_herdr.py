@@ -758,6 +758,20 @@ def test_outbound_marker_suppresses_only_matching_delivered_reply(tmp_path):
     assert poll._outbound_sent_since("w1:p4", 90.0, path) is True
 
 
+def test_outbound_marker_checks_rotated_generation(tmp_path):
+    path = tmp_path / "outbound.jsonl"
+    path.write_text(
+        json.dumps({"timestamp": 130.0, "pane_id": "w1:p5"}) + "\n",
+        encoding="utf-8",
+    )
+    path.with_suffix(".jsonl.1").write_text(
+        json.dumps({"timestamp": 120.0, "pane_id": "w1:p4"}) + "\n",
+        encoding="utf-8",
+    )
+
+    assert poll._outbound_sent_since("w1:p4", 110.0, path) is True
+
+
 def _install_pending_briefing(*, injected_epoch=100.0, injected_monotonic=10.0):
     pending = poll._PendingBriefing(
         label="Smartstore Company",
