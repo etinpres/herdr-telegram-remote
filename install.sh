@@ -271,7 +271,15 @@ main() {
     return
   fi
 
-  check_deps
+  # A rules-only refresh edits local Markdown files and does not need Herdr or
+  # curl.  Keeping this path dependency-light also makes recovery possible
+  # before the Herdr CLI is installed.
+  if [ "$INSTALL_SERVICE" -eq 1 ] || [ "$INSTALL_INTEGRATIONS" -eq 1 ]; then
+    check_deps
+  elif ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)'; then
+    red "Python 3.10 or newer is required (found: $(python3 --version 2>&1))."
+    exit 1
+  fi
   if [ "$INSTALL_SERVICE" -eq 1 ]; then
     bootstrap_env
   fi

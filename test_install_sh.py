@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -9,6 +10,24 @@ BASE_DIR = Path(__file__).resolve().parent
 def _write_executable(path: Path, body: str) -> None:
     path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
     path.chmod(0o755)
+
+
+def _clean_clone(tmp_path: Path) -> Path:
+    clone = tmp_path / "clone"
+    shutil.copytree(
+        BASE_DIR,
+        clone,
+        ignore=shutil.ignore_patterns(
+            ".git",
+            ".env",
+            ".pytest_cache",
+            ".ruff_cache",
+            "__pycache__",
+            "*.log",
+        ),
+    )
+    (clone / ".env").write_text("TELEGRAM_BOT_TOKEN=test\n", encoding="utf-8")
+    return clone
 
 
 def test_rules_only_install_and_uninstall_use_isolated_agent_homes(tmp_path):
@@ -64,8 +83,10 @@ def test_rules_only_install_and_uninstall_use_isolated_agent_homes(tmp_path):
 
 
 def test_macos_service_template_uses_actual_clone_path(tmp_path):
+    clone = _clean_clone(tmp_path)
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
+    _write_executable(fake_bin / "uname", 'printf "Darwin\\n"')
     _write_executable(fake_bin / "herdr", 'printf "herdr 0.7.4\\n"')
     _write_executable(fake_bin / "launchctl", "exit 0")
     env = {
@@ -78,7 +99,7 @@ def test_macos_service_template_uses_actual_clone_path(tmp_path):
 
     subprocess.run(
         ["bash", "install.sh", "--skip-herdr-integrations"],
-        cwd=BASE_DIR,
+        cwd=clone,
         env=env,
         check=True,
         capture_output=True,
@@ -87,12 +108,13 @@ def test_macos_service_template_uses_actual_clone_path(tmp_path):
 
     plist = next((tmp_path / "home/Library/LaunchAgents").glob("*.plist"))
     text = plist.read_text(encoding="utf-8")
-    assert str(BASE_DIR / "tg_poll.py") in text
+    assert str(clone / "tg_poll.py") in text
     assert "__INSTALL_DIR__" not in text
     assert "__PYTHON__" not in text
 
 
 def test_linux_service_template_uses_actual_clone_path(tmp_path):
+    clone = _clean_clone(tmp_path)
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     _write_executable(fake_bin / "uname", 'printf "Linux\\n"')
@@ -109,7 +131,7 @@ def test_linux_service_template_uses_actual_clone_path(tmp_path):
 
     subprocess.run(
         ["bash", "install.sh", "--skip-herdr-integrations"],
-        cwd=BASE_DIR,
+        cwd=clone,
         env=env,
         check=True,
         capture_output=True,
@@ -118,6 +140,6 @@ def test_linux_service_template_uses_actual_clone_path(tmp_path):
 
     unit = tmp_path / "home/.config/systemd/user/tg-poll.service"
     text = unit.read_text(encoding="utf-8")
-    assert str(BASE_DIR / "tg_poll.py") in text
+    assert str(clone / "tg_poll.py") in text
     assert "__INSTALL_DIR__" not in text
     assert "__PYTHON__" not in text
