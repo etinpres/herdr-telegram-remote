@@ -125,11 +125,12 @@ KEY_COMMANDS: dict[str, tuple[str, ...]] = {
 }
 
 # Dangerous — requires /confirm <token> within TTL.
-DANGEROUS = {"/clear", "/kill", "/quit"}
+DANGEROUS = {"/clear", "/kill", "/quit", "/exit", "/logout"}
 
 # Dangerous commands that emit a key sequence instead of text raw_inject.
 DANGEROUS_KEY_SEQS: dict[str, tuple[str, ...]] = {
     "/quit": ("C-c", "sleep:0.3", "C-c"),
+    "/exit": ("C-c", "sleep:0.3", "C-c"),
 }
 
 HELP_TEXT = """Herdr 에이전트 리모컨 명령어
@@ -164,7 +165,8 @@ HELP_TEXT = """Herdr 에이전트 리모컨 명령어
 
 [위험 명령 (confirm 필요)]
 /clear  /kill   → 선택한 에이전트에 슬래시 입력
-/quit           → 세션 완전 종료 (Ctrl+C × 2)
+/quit /exit     → 세션 완전 종료 (Ctrl+C × 2)
+/logout         → 계정 로그아웃
 승인: /confirm   (60초 TTL, 토큰 생략 가능)
 
 [세션 재시작]

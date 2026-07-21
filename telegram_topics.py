@@ -17,6 +17,8 @@ from typing import Any, Iterable
 
 BASE_DIR = Path(__file__).resolve().parent
 TOPICS_FILE = BASE_DIR / "topics.json"
+TOPIC_RENAME_STABLE_SECONDS = 60.0
+TOPIC_RENAME_MIN_INTERVAL_SECONDS = 300.0
 
 
 class TelegramTopicError(RuntimeError):
@@ -141,8 +143,12 @@ def topics_available(token: str, chat_id: str) -> bool:
 
 
 def sync_topics(token: str, chat_id: str, panes: Iterable[Any],
-                path: Path = TOPICS_FILE) -> list[tuple[str, str, int]]:
-    """Create missing pane topics and rename mapped topics when labels change.
+                path: Path = TOPICS_FILE, *, now: float | None = None,
+                rename_stable_seconds: float = TOPIC_RENAME_STABLE_SECONDS,
+                rename_min_interval_seconds: float = (
+                    TOPIC_RENAME_MIN_INTERVAL_SECONDS
+                )) -> list[tuple[str, str, int]]:
+    """Create missing pane topics and debounce label-derived topic renames.
 
     Returns ``(action, pane_id, thread_id)`` tuples for observable changes.
     Closed-pane mappings are preserved so their conversation history remains
@@ -152,7 +158,7 @@ def sync_topics(token: str, chat_id: str, panes: Iterable[Any],
     mappings = data["panes"]
     changes: list[tuple[str, str, int]] = []
     changed = False
-    now = time.time()
+    current_time = time.time() if now is None else now
 
     for pane in panes:
         pane_id = str(getattr(pane, "pane_id", "") or "").strip()
@@ -172,7 +178,7 @@ def sync_topics(token: str, chat_id: str, panes: Iterable[Any],
                 "thread_id": thread_id,
                 "label": label,
                 "topic_name": name,
-                "updated_at": now,
+                "updated_at": current_time,
             })
             mappings[pane_id] = entry
             changes.append(("created", pane_id, thread_id))
@@ -180,18 +186,42 @@ def sync_topics(token: str, chat_id: str, panes: Iterable[Any],
             save_topics(data, path)
             continue
 
-        if entry.get("topic_name") != name:
+        if entry.get("topic_name") == name:
+            if "pending_topic_name" in entry or "pending_since" in entry:
+                entry.pop("pending_topic_name", None)
+                entry.pop("pending_since", None)
+                mappings[pane_id] = entry
+                changed = True
+            continue
+
+        if entry.get("pending_topic_name") != name:
+            entry["pending_topic_name"] = name
+            entry["pending_since"] = current_time
+            mappings[pane_id] = entry
+            changed = True
+            continue
+
+        pending_since = float(entry.get("pending_since") or current_time)
+        updated_at = float(entry.get("updated_at") or 0.0)
+        stable_long_enough = (
+            current_time - pending_since >= max(0.0, rename_stable_seconds)
+        )
+        interval_elapsed = (
+            current_time - updated_at >= max(0.0, rename_min_interval_seconds)
+        )
+        if stable_long_enough and interval_elapsed:
             edit_topic(token, chat_id, thread_id, name)
             entry.update({
                 "label": label,
                 "topic_name": name,
-                "updated_at": now,
+                "updated_at": current_time,
             })
+            entry.pop("pending_topic_name", None)
+            entry.pop("pending_since", None)
             mappings[pane_id] = entry
             changes.append(("renamed", pane_id, thread_id))
             changed = True
-            save_topics(data, path)
 
-    if not changed and not path.exists():
+    if changed or not path.exists():
         save_topics(data, path)
     return changes

@@ -18,4 +18,6 @@ __pycache__/
 .ruff_cache/
 *.pyc
 *.log
+*.log.*
+*.jsonl.*
 *.herdr-tg-backup-*

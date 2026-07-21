@@ -13,6 +13,7 @@ import urllib.request
 from pathlib import Path
 
 import install_agent_rules
+from env_utils import load_env_file
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -20,14 +21,7 @@ MIN_HERDR = (0, 7, 4)
 
 
 def load_env(path: Path) -> dict[str, str]:
-    values: dict[str, str] = {}
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        values[key.strip()] = value.strip().strip('"').strip("'")
-    return values
+    return load_env_file(path)
 
 
 def parse_version(text: str) -> tuple[int, int, int] | None:

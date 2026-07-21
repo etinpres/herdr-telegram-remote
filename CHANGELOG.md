@@ -2,6 +2,19 @@
 
 All notable changes are documented here.
 
+## 0.1.0-beta.2 - 2026-07-21
+
+- Prevented Telegram photo overwrites with collision-resistant names, bounded
+  download time, atomic replacement, and immediate private permissions.
+- Debounced pane-topic renames to avoid volatile terminal-title churn and
+  Telegram API rate-limit pressure.
+- Added confirmation gates for `/exit` and `/logout`, and removed contradictory
+  success replies when an agent restart is refused.
+- Added rotation and ignore rules for every JSONL/log runtime artifact, atomic
+  state writes, inline `.env` comments, and actionable `getUpdates` 409 help.
+- Rewrote public Git history to remove a personal Telegram user ID from every
+  reachable commit and tag.
+
 ## 0.1.0-beta.1 - 2026-07-21
 
 - Replaced the old tmux transport with explicit Herdr CLI/socket pane routing.

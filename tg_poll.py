@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import difflib
+import hashlib
 import os
 import re
 import shutil
@@ -151,6 +152,7 @@ HTTP_TIMEOUT = LONG_POLL_TIMEOUT + 10
 
 sys.path.insert(0, str(BASE_DIR))
 from tg_commands import DEFAULT_TAIL_LINES, CommandResult, dispatch  # noqa: E402
+from env_utils import load_env_file  # noqa: E402
 from herdr_transport import (  # noqa: E402
     HerdrError,
     HerdrTransport,
@@ -169,6 +171,7 @@ from telegram_topics import (  # noqa: E402
 LOG_MAX_BYTES = 5 * 1024 * 1024   # 5 MB per file
 LOG_KEEP_ROTATIONS = 3            # keep .1, .2, .3
 PHOTO_MAX_AGE_SECONDS = 7 * 24 * 3600  # screenshots older than 7 days
+PHOTO_DOWNLOAD_TIMEOUT_S = 15
 INTERACTIVE_SCREEN_DELAY_S = 0.8
 INTERACTIVE_SCREEN_LINES = 12
 
@@ -263,15 +266,7 @@ def load_env() -> dict:
     if not ENV_FILE.exists():
         log(f"❌ .env not found at {ENV_FILE}")
         sys.exit(1)
-    env = {}
-    for line in ENV_FILE.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        env[k.strip()] = v.strip().strip('"').strip("'")
+    env = load_env_file(ENV_FILE)
     if "TELEGRAM_BOT_TOKEN" not in env:
         log("❌ TELEGRAM_BOT_TOKEN not found in .env")
         sys.exit(1)
@@ -489,7 +484,7 @@ def _agent_process_running(process_info: dict) -> bool:
     return False
 
 
-def handle_restart_agent(transport: HerdrTransport, pane_id: str, mode: str) -> None:
+def handle_restart_agent(transport: HerdrTransport, pane_id: str, mode: str) -> bool:
     """Launch the selected or explicitly requested agent in a Herdr pane."""
     try:
         pane = transport.get_pane(pane_id)
@@ -498,17 +493,19 @@ def handle_restart_agent(transport: HerdrTransport, pane_id: str, mode: str) -> 
         command = _RESTART_COMMANDS.get(selected_mode)
         if command is None:
             tg_reply("❌ 이전 에이전트를 판별할 수 없음. /restart claude 또는 /restart codex 사용.")
-            return
+            return False
         if _agent_process_running(transport.process_info(pane_id)):
             tg_reply(f"❌ {pane_id}에서 에이전트가 실행 중. 먼저 /quit 로 종료해.")
             log("🚫 /restart refused — TUI still alive (process check)")
-            return
+            return False
         transport.run(pane_id, command)
         tg_reply(f"✅ {pane_id}에 {command} 재기동 요청 전송")
         log(f"🔄 /restart {pane_id} → {command}")
+        return True
     except HerdrError as e:
         log(f"⚠️ restart failed: {e}")
         tg_reply(f"❌ restart 실패: {e}")
+        return False
 
 
 _SEP_CHARS = set("─━═-━╌╍╴╶╸╺")
@@ -966,8 +963,6 @@ WATCHERS = {
 # gets notified on Telegram when Claude Code is waiting for input. Without
 # this, an idle remote user has no way of knowing a prompt appeared without
 # polling /screen manually.
-
-import hashlib  # noqa: E402
 
 # Cursor char Claude Code uses to mark the currently-selected option.
 # Permission prompts render "❯ 1. Yes" while AskUserQuestion renders
@@ -1521,6 +1516,7 @@ def send_screen_png(terminal_app: str = "") -> None:
         return
     try:
         subprocess.run(cmd, check=True, timeout=10)
+        out.chmod(0o600)
         args = [str(TG_NOTIFY), f"📸 screenshot ({scope})", "--photo", str(out)]
         message_thread_id = _current_reply_thread()
         if message_thread_id:
@@ -1531,10 +1527,12 @@ def send_screen_png(terminal_app: str = "") -> None:
         tg_reply(f"❌ screenshot 실패: {e}")
 
 
-def download_photo(token: str, file_id: str) -> str | None:
+def download_photo(token: str, file_id: str, file_unique_id: str = "") -> str | None:
     """Telegram getFile API로 사진 다운로드, 로컬 경로 반환."""
     photos_dir = BASE_DIR / "photos"
-    photos_dir.mkdir(exist_ok=True)
+    photos_dir.mkdir(mode=0o700, exist_ok=True)
+    photos_dir.chmod(0o700)
+    temp_path: Path | None = None
     try:
         url = f"https://api.telegram.org/bot{token}/getFile?file_id={file_id}"
         req = urllib.request.Request(url)
@@ -1545,12 +1543,27 @@ def download_photo(token: str, file_id: str) -> str | None:
         file_path = data["result"]["file_path"]
         dl_url = f"https://api.telegram.org/file/bot{token}/{file_path}"
         ext = Path(file_path).suffix or ".jpg"
-        local_name = f"{file_id[:20]}{ext}"
+        identity = file_unique_id or file_id
+        digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32]
+        local_name = f"telegram-{digest}{ext}"
         local_path = photos_dir / local_name
-        urllib.request.urlretrieve(dl_url, str(local_path))
+        temp_path = photos_dir / f".{local_name}.{os.getpid()}.tmp"
+        download_request = urllib.request.Request(dl_url)
+        with urllib.request.urlopen(
+            download_request, timeout=PHOTO_DOWNLOAD_TIMEOUT_S
+        ) as response, temp_path.open("wb") as output:
+            shutil.copyfileobj(response, output)
+        temp_path.chmod(0o600)
+        os.replace(temp_path, local_path)
+        local_path.chmod(0o600)
         log(f"📷 photo saved: {local_path}")
         return str(local_path)
     except Exception as e:
+        if temp_path is not None:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
         log(f"⚠️ photo download failed: {e}")
         return None
 
@@ -1565,7 +1578,15 @@ def load_state() -> dict:
 
 
 def save_state(state: dict) -> None:
-    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2))
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_FILE.with_name(STATE_FILE.name + ".tmp")
+    tmp.write_text(
+        json.dumps(state, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    tmp.chmod(0o600)
+    os.replace(tmp, STATE_FILE)
+    STATE_FILE.chmod(0o600)
 
 
 def append_inbox(update: dict) -> None:
@@ -1845,8 +1866,7 @@ def handle_command_result(result: CommandResult, transport: HerdrTransport,
         send_screen_text(transport, pane_id, int(result.payload))
         success = True
     elif result.action == "restart_agent":
-        handle_restart_agent(transport, pane_id, result.payload)
-        success = True
+        success = handle_restart_agent(transport, pane_id, result.payload)
     else:
         log(f"⚠️ unknown action: {result.action}")
         tg_reply(f"❌ 지원하지 않는 내부 action: {result.action}")
@@ -1861,7 +1881,7 @@ def handle_command_result(result: CommandResult, transport: HerdrTransport,
 
     if not success and result.action not in ("screen_text", "restart_agent"):
         tg_reply(f"❌ {pane_id} 전송 실패. /panes와 /screen으로 상태를 확인해.")
-    elif success and result.reply_text:
+    elif success and result.reply_text and result.action != "restart_agent":
         tg_reply(f"{result.reply_text} · pane {pane_id}")
 
 
@@ -2147,11 +2167,19 @@ def main() -> None:
                 photo_paths: list[str] = []
                 if photos:
                     best = photos[-1]
-                    local = download_photo(token, best["file_id"])
+                    local = download_photo(
+                        token,
+                        best["file_id"],
+                        str(best.get("file_unique_id") or ""),
+                    )
                     if local:
                         photo_paths.append(local)
                 elif str(doc.get("mime_type", "")).startswith("image/"):
-                    local = download_photo(token, doc["file_id"])
+                    local = download_photo(
+                        token,
+                        doc["file_id"],
+                        str(doc.get("file_unique_id") or ""),
+                    )
                     if local:
                         photo_paths.append(local)
 

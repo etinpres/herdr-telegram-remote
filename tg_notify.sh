@@ -20,19 +20,14 @@ OUTBOUND_PATH="${TG_NOTIFY_OUTBOUND_FILE:-${SCRIPT_DIR}/outbound.jsonl}"
 BRIEFING_PATH="${TG_NOTIFY_BRIEFING_FILE:-${SCRIPT_DIR}/briefings.jsonl}"
 TOPICS_PATH="${TG_NOTIFY_TOPICS_FILE:-${SCRIPT_DIR}/topics.json}"
 read_env_value() {
-  python3 - "$ENV_PATH" "$1" <<'PY'
+  python3 - "$ENV_PATH" "$1" "$SCRIPT_DIR" <<'PY'
 import sys
 
-path, wanted = sys.argv[1], sys.argv[2]
-with open(path, encoding="utf-8") as handle:
-    for raw in handle:
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        if key.strip() == wanted:
-            print(value.strip().strip('"').strip("'"), end="")
-            break
+path, wanted, script_dir = sys.argv[1:4]
+sys.path.insert(0, script_dir)
+from env_utils import load_env_file
+
+print(load_env_file(__import__("pathlib").Path(path)).get(wanted, ""), end="")
 PY
 }
 
@@ -220,8 +215,21 @@ if match:
     }
     if raw_thread_id:
         entry["thread_id"] = int(raw_thread_id)
-    with open(path, "a", encoding="utf-8") as handle:
+    marker = __import__("pathlib").Path(path)
+    max_bytes = 5 * 1024 * 1024
+    keep = 3
+    if marker.exists() and marker.stat().st_size >= max_bytes:
+        oldest = marker.with_suffix(marker.suffix + f".{keep}")
+        oldest.unlink(missing_ok=True)
+        for index in range(keep - 1, 0, -1):
+            source = marker.with_suffix(marker.suffix + f".{index}")
+            target = marker.with_suffix(marker.suffix + f".{index + 1}")
+            if source.exists():
+                source.replace(target)
+        marker.replace(marker.with_suffix(marker.suffix + ".1"))
+    with marker.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    marker.chmod(0o600)
 PY
 fi
 

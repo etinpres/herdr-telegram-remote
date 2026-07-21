@@ -6,12 +6,33 @@ import argparse
 import json
 import urllib.parse
 import urllib.request
+import urllib.error
 from pathlib import Path
 
 from doctor import load_env
 
 
 BASE_DIR = Path(__file__).resolve().parent
+
+
+def fetch_updates(token: str) -> list[dict]:
+    query = urllib.parse.urlencode({"timeout": "0", "limit": "100"})
+    url = f"https://api.telegram.org/bot{token}/getUpdates?{query}"
+    try:
+        with urllib.request.urlopen(url, timeout=15) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 409:
+            raise SystemExit(
+                "Telegram getUpdates 409: tg_poll daemon is already running.\n"
+                "Stop it before discovery, then start it again afterward.\n"
+                "macOS: launchctl bootout gui/$(id -u)/com.$(whoami).tg-poll\n"
+                "Linux: systemctl --user stop tg-poll"
+            ) from None
+        raise
+    if not data.get("ok"):
+        raise SystemExit(data.get("description") or "Telegram getUpdates failed")
+    return data.get("result") or []
 
 
 def summarize_updates(updates: list[dict]) -> list[tuple[str, str, str, str]]:
@@ -46,13 +67,7 @@ def main() -> int:
     token = load_env(args.env_file).get("TELEGRAM_BOT_TOKEN", "")
     if not token:
         raise SystemExit("TELEGRAM_BOT_TOKEN is missing")
-    query = urllib.parse.urlencode({"timeout": "0", "limit": "100"})
-    url = f"https://api.telegram.org/bot{token}/getUpdates?{query}"
-    with urllib.request.urlopen(url, timeout=15) as response:
-        data = json.loads(response.read().decode("utf-8"))
-    if not data.get("ok"):
-        raise SystemExit(data.get("description") or "Telegram getUpdates failed")
-    rows = summarize_updates(data.get("result") or [])
+    rows = summarize_updates(fetch_updates(token))
     if not rows:
         print("No recent updates. Send a message to the bot or forum group, then retry.")
         return 1

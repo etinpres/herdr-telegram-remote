@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 
 import pytest
@@ -51,6 +52,48 @@ def test_private_runtime_files_are_hardened(tmp_path):
     assert all((tmp_path / name).stat().st_mode & 0o777 == 0o600 for name in names)
     assert photos.stat().st_mode & 0o777 == 0o700
     assert image.stat().st_mode & 0o777 == 0o600
+
+
+def test_download_photo_uses_collision_resistant_name_timeout_and_permissions(
+    tmp_path, monkeypatch,
+):
+    monkeypatch.setattr(poll, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(poll, "log", lambda _message: None)
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(timeout)
+        if len(calls) % 2 == 1:
+            payload = {"ok": True, "result": {"file_path": "photos/file.jpg"}}
+            return io.BytesIO(json.dumps(payload).encode("utf-8"))
+        return io.BytesIO(b"image-bytes")
+
+    monkeypatch.setattr(poll.urllib.request, "urlopen", fake_urlopen)
+    shared_prefix = "AgACAgUAAyEFAATtUp4Y"
+
+    first = poll.download_photo("token", shared_prefix + "-first", "unique-a")
+    second = poll.download_photo("token", shared_prefix + "-second", "unique-b")
+
+    assert first != second
+    assert (tmp_path / "photos" / first.rsplit("/", 1)[-1]).read_bytes() == b"image-bytes"
+    assert (tmp_path / "photos" / second.rsplit("/", 1)[-1]).read_bytes() == b"image-bytes"
+    assert calls == [10, poll.PHOTO_DOWNLOAD_TIMEOUT_S] * 2
+    assert (tmp_path / "photos").stat().st_mode & 0o777 == 0o700
+    assert all(
+        path.stat().st_mode & 0o777 == 0o600
+        for path in (tmp_path / "photos").iterdir()
+    )
+
+
+def test_save_state_is_atomic_and_private(tmp_path, monkeypatch):
+    state_file = tmp_path / "state.json"
+    monkeypatch.setattr(poll, "STATE_FILE", state_file)
+
+    poll.save_state({"last_update_id": 42, "active_pane_id": "w1:p4"})
+
+    assert json.loads(state_file.read_text(encoding="utf-8"))["last_update_id"] == 42
+    assert state_file.stat().st_mode & 0o777 == 0o600
+    assert not (tmp_path / "state.json.tmp").exists()
 
 
 class FakeTransport:
@@ -613,6 +656,33 @@ def test_confirm_stays_bound_to_original_pane(tmp_path, monkeypatch):
     confirmed = tc.dispatch(f"/confirm {request.pending_token}", now=t + 1)
     poll.handle_command_result(confirmed, FakeTransport(), state)
     assert sent == [("w1:p1", "/clear")]
+
+
+def test_rejected_restart_does_not_emit_outer_success(monkeypatch):
+    class RunningTransport(FakeTransport):
+        def process_info(self, pane_id):
+            return {
+                "foreground_processes": [{"name": "codex", "argv0": "codex"}],
+            }
+
+    replies = []
+    monkeypatch.setattr(poll, "tg_reply", replies.append)
+    monkeypatch.setattr(poll, "log", lambda _message: None)
+    result = tc.CommandResult(
+        action="restart_agent",
+        payload="codex",
+        reply_text="✅ 위험 옵션으로 Claude Code 재기동",
+    )
+
+    poll.handle_command_result(
+        result,
+        RunningTransport(),
+        {"last_update_id": 1, "active_pane_id": "w1:p1"},
+    )
+
+    assert len(replies) == 1
+    assert replies[0].startswith("❌")
+    assert not any(reply.startswith("✅") for reply in replies)
 
 
 def test_closed_active_pane_does_not_fall_back_to_another():

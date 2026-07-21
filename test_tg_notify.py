@@ -209,6 +209,24 @@ def test_briefing_and_progress_are_mutually_exclusive(tmp_path):
     assert "cannot be used together" in result.stderr
 
 
+def test_completion_marker_rotates_before_append(tmp_path):
+    env, outbound, curl_args = _fake_environment(tmp_path)
+    outbound.write_bytes(b"x" * (5 * 1024 * 1024))
+
+    subprocess.run(
+        [str(SCRIPT), "[w1:p1 · herdr] rotation test"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert outbound.with_suffix(".jsonl.1").stat().st_size == 5 * 1024 * 1024
+    assert json.loads(outbound.read_text(encoding="utf-8"))["pane_id"] == "w1:p1"
+    assert outbound.stat().st_mode & 0o777 == 0o600
+    assert curl_args.exists()
+
+
 def test_standalone_completion_flag_adds_kind_without_cli_mirror(tmp_path):
     _outbound, curl_args, stdout = _send(
         tmp_path,

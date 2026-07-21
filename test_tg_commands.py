@@ -225,6 +225,28 @@ def test_quit_confirm_emits_double_ctrl_c(tmp_path, monkeypatch):
     assert any(k.startswith("sleep:") for k in r.keys)
 
 
+def test_exit_requires_same_confirmation_as_quit(tmp_path, monkeypatch):
+    monkeypatch.setattr(tc, "PENDING_FILE", tmp_path / "pending.json")
+    t = 1_700_000_000.0
+    requested = dispatch("/exit", now=t, target_pane_id="w1:p1")
+    assert requested.action == "confirm_required"
+
+    confirmed = dispatch("/confirm", now=t + 1)
+    assert confirmed.action == "key_inject"
+    assert confirmed.keys == tc.DANGEROUS_KEY_SEQS["/exit"]
+
+
+def test_logout_requires_confirmation_before_raw_injection(tmp_path, monkeypatch):
+    monkeypatch.setattr(tc, "PENDING_FILE", tmp_path / "pending.json")
+    t = 1_700_000_000.0
+    requested = dispatch("/logout", now=t, target_pane_id="w1:p1")
+    assert requested.action == "confirm_required"
+
+    confirmed = dispatch("/confirm", now=t + 1)
+    assert confirmed.action == "raw_inject"
+    assert confirmed.payload == "/logout"
+
+
 def test_restart_default_uses_claude():
     r = dispatch("/restart")
     assert r.action == "restart_agent"

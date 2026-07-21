@@ -70,7 +70,7 @@ def test_topics_unavailable_for_plain_private_chat(monkeypatch):
     assert topics.topics_available("token", "123") is False
 
 
-def test_sync_creates_missing_and_renames_existing(tmp_path, monkeypatch):
+def test_sync_creates_missing_and_debounces_existing_rename(tmp_path, monkeypatch):
     path = tmp_path / "topics.json"
     path.write_text(json.dumps({
         "version": 1,
@@ -102,15 +102,65 @@ def test_sync_creates_missing_and_renames_existing(tmp_path, monkeypatch):
         "chat",
         [_pane("w1:p1", "main"), _pane("w1:p2", "review")],
         path,
+        now=1000,
     )
 
-    assert changes == [
-        ("renamed", "w1:p1", 101),
-        ("created", "w1:p2", 202),
-    ]
+    assert changes == [("created", "w1:p2", 202)]
     assert created == [("token", "chat", "w1:p2 · review")]
+    assert renamed == []
+    assert topics.load_topics(path)["panes"]["w1:p1"]["pending_topic_name"] == (
+        "w1:p1 · main"
+    )
+
+    changes = topics.sync_topics(
+        "token",
+        "chat",
+        [_pane("w1:p1", "main"), _pane("w1:p2", "review")],
+        path,
+        now=1061,
+    )
+
+    assert changes == [("renamed", "w1:p1", 101)]
     assert renamed == [("token", "chat", 101, "w1:p1 · main")]
     assert topics.thread_for_pane("w1:p2", path) == 202
+
+
+def test_sync_resets_debounce_when_volatile_label_changes(tmp_path, monkeypatch):
+    path = tmp_path / "topics.json"
+    topics.save_topics({
+        "version": 1,
+        "panes": {
+            "w1:p8": {
+                "thread_id": 808,
+                "label": "Claude Code",
+                "topic_name": "w1:p8 · Claude Code",
+                "updated_at": 100,
+            }
+        },
+    }, path)
+    renamed = []
+    monkeypatch.setattr(
+        topics,
+        "edit_topic",
+        lambda *args: renamed.append(args),
+    )
+
+    topics.sync_topics(
+        "token", "chat", [_pane("w1:p8", "Working A")], path, now=1000,
+    )
+    topics.sync_topics(
+        "token", "chat", [_pane("w1:p8", "Working B")], path, now=1045,
+    )
+    topics.sync_topics(
+        "token", "chat", [_pane("w1:p8", "Working B")], path, now=1090,
+    )
+
+    assert renamed == []
+
+    topics.sync_topics(
+        "token", "chat", [_pane("w1:p8", "Working B")], path, now=1106,
+    )
+    assert len(renamed) == 1
 
 
 def test_sync_preserves_closed_pane_history(tmp_path, monkeypatch):
