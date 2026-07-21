@@ -164,12 +164,15 @@ def test_collapse_tui_noise_keeps_one_separator_and_one_blank():
     assert "❯ input" in out
     assert "ctx 28%" in out
     # Consecutive separators collapse to one, never zero.
-    sep_count = sum(1 for l in out if _is_separator(l))
-    assert sep_count == 2, f"expected 2 separator boundaries (pre-input + pre-chrome), got {sep_count}"
+    sep_count = sum(1 for line in out if _is_separator(line))
+    assert sep_count == 2, (
+        "expected 2 separator boundaries (pre-input + pre-chrome), "
+        f"got {sep_count}"
+    )
     # Separators must be short enough that a phone screen doesn't wrap them.
-    for l in out:
-        if _is_separator(l):
-            assert len(l) <= 40, f"separator too long, will wrap on mobile: {len(l)} chars"
+    for line in out:
+        if _is_separator(line):
+            assert len(line) <= 40, f"separator too long, will wrap on mobile: {len(line)} chars"
     # No adjacent duplicate separators.
     for i in range(1, len(out)):
         if _is_separator(out[i]):

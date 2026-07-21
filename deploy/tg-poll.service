@@ -1,23 +1,23 @@
 [Unit]
-Description=Telegram remote control poller for Claude Code
-Documentation=https://github.com/etinpres/claude-code-telegram-remote
+Description=Telegram remote control poller for Herdr agents
+Documentation=https://github.com/etinpres/herdr-telegram-remote
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=__PYTHON__ %h/.claude/channels/telegram/tg_poll.py
-WorkingDirectory=%h/.claude/channels/telegram
+ExecStart=__PYTHON__ __INSTALL_DIR__/tg_poll.py
+WorkingDirectory=__INSTALL_DIR__
 Restart=on-failure
 RestartSec=5
-StandardOutput=append:%h/.claude/channels/telegram/systemd.out.log
-StandardError=append:%h/.claude/channels/telegram/systemd.err.log
+StandardOutput=append:__INSTALL_DIR__/systemd.out.log
+StandardError=append:__INSTALL_DIR__/systemd.err.log
 
 # Hardening
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
-ReadWritePaths=%h/.claude/channels/telegram
+ReadWritePaths=__INSTALL_DIR__
 
 [Install]
 WantedBy=default.target

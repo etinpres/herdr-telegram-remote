@@ -1,0 +1,24 @@
+[project]
+name = "herdr-telegram-remote"
+version = "0.1.0b1"
+description = "Control Codex and Claude Code panes in Herdr from Telegram"
+readme = "README.en.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+authors = [{name = "Yonghae Kim"}]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/etinpres/herdr-telegram-remote"
+Issues = "https://github.com/etinpres/herdr-telegram-remote/issues"
+
+[tool.pytest.ini_options]
+testpaths = ["."]
+python_files = ["test_*.py"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]

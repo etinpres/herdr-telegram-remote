@@ -8,8 +8,6 @@ import sys
 import time
 from pathlib import Path
 
-import pytest
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tg_commands as tc
 from tg_commands import dispatch
@@ -43,6 +41,7 @@ def test_fast_has_no_watcher():
     assert r.action == "raw_inject"
     # non-compact raw_slash shouldn't trigger the watcher
     assert r.metadata.get("watch") is None
+    assert r.metadata.get("screen_feedback") is True
 
 
 def test_fast_is_raw_inject():
@@ -59,6 +58,14 @@ def test_model_with_arg_is_raw_inject():
 def test_skill_slash_is_raw_inject():
     r = dispatch("/recap")
     assert r.action == "raw_inject"
+    assert r.metadata.get("screen_feedback") is None
+
+
+def test_usage_requests_automatic_screen_feedback():
+    r = dispatch("/usage")
+    assert r.action == "raw_inject"
+    assert r.payload == "/usage"
+    assert r.metadata.get("screen_feedback") is True
 
 
 def test_skill_slash_with_args():
@@ -81,6 +88,7 @@ def test_digit_slash_maps_to_key_event_not_raw_inject():
         r = dispatch(f"/{n}")
         assert r.action == "key_inject", f"/{n} should be key_inject, got {r.action}"
         assert r.keys == (str(n), "Enter"), f"/{n} keys were {r.keys}"
+        assert r.metadata.get("screen_feedback") is True
 
 
 def test_plugin_namespaced_slash_injected_raw():
@@ -130,6 +138,7 @@ def test_no_is_choice_two_then_enter():
 def test_arrow_up():
     r = dispatch("/up")
     assert r.keys == ("Up",)
+    assert r.metadata.get("screen_feedback") is None
 
 
 def test_tab():
@@ -192,7 +201,7 @@ def test_confirm_with_no_pending_shows_error(tmp_path, monkeypatch):
 def test_confirm_without_token_auto_selects_latest(tmp_path, monkeypatch):
     monkeypatch.setattr(tc, "PENDING_FILE", tmp_path / "pending.json")
     t = 1_700_000_000.0
-    dispatch("/clear", now=t)
+    dispatch("/clear", now=t, target_pane_id="w1:p1")
     r = dispatch("/confirm", now=t + 5)
     assert r.action == "raw_inject"
     assert r.payload == "/clear"
@@ -200,7 +209,7 @@ def test_confirm_without_token_auto_selects_latest(tmp_path, monkeypatch):
 
 def test_quit_requires_confirmation(tmp_path, monkeypatch):
     monkeypatch.setattr(tc, "PENDING_FILE", tmp_path / "pending.json")
-    r = dispatch("/quit", now=1_700_000_000.0)
+    r = dispatch("/quit", now=1_700_000_000.0, target_pane_id="w1:p1")
     assert r.action == "confirm_required"
     assert r.pending_token.startswith("quit-")
 
@@ -208,7 +217,7 @@ def test_quit_requires_confirmation(tmp_path, monkeypatch):
 def test_quit_confirm_emits_double_ctrl_c(tmp_path, monkeypatch):
     monkeypatch.setattr(tc, "PENDING_FILE", tmp_path / "pending.json")
     t = 1_700_000_000.0
-    dispatch("/quit", now=t)
+    dispatch("/quit", now=t, target_pane_id="w1:p1")
     r = dispatch("/confirm", now=t + 5)
     assert r.action == "key_inject"
     assert r.keys[0] == "C-c"
@@ -218,25 +227,36 @@ def test_quit_confirm_emits_double_ctrl_c(tmp_path, monkeypatch):
 
 def test_restart_default_uses_claude():
     r = dispatch("/restart")
-    assert r.action == "restart_claude"
-    assert r.payload == "claude"
+    assert r.action == "restart_agent"
+    assert r.payload == ""
 
 
-def test_restart_x_uses_bypass_mode():
-    r = dispatch("/restart x")
-    assert r.action == "restart_claude"
-    assert r.payload == "claude_bypass"
+def test_restart_x_requires_confirmation_and_keeps_target(tmp_path, monkeypatch):
+    monkeypatch.setattr(tc, "PENDING_FILE", tmp_path / "pending.json")
+    first = dispatch("/restart x", now=100, target_pane_id="w1:p4")
+    assert first.action == "confirm_required"
+    assert first.pending_token.startswith("restart-x-")
+
+    confirmed = dispatch(f"/confirm {first.pending_token}", now=101)
+    assert confirmed.action == "restart_agent"
+    assert confirmed.payload == "claude_bypass"
+    assert confirmed.metadata["target_pane_id"] == "w1:p4"
 
 
 def test_restart_unknown_arg_falls_back_to_claude():
     r = dispatch("/restart bogus")
-    assert r.action == "restart_claude"
-    assert r.payload == "claude"
+    assert r.action == "status_reply"
+
+
+def test_restart_codex_is_supported():
+    r = dispatch("/restart codex")
+    assert r.action == "restart_agent"
+    assert r.payload == "codex"
 
 
 def test_clear_requires_confirmation(tmp_path, monkeypatch):
     monkeypatch.setattr(tc, "PENDING_FILE", tmp_path / "pending.json")
-    r = dispatch("/clear", now=1_700_000_000.0)
+    r = dispatch("/clear", now=1_700_000_000.0, target_pane_id="w1:p4")
     assert r.action == "confirm_required"
     assert r.pending_token.startswith("clear-")
     assert "/confirm" in r.reply_text
@@ -245,10 +265,11 @@ def test_clear_requires_confirmation(tmp_path, monkeypatch):
 def test_confirm_with_valid_token_executes(tmp_path, monkeypatch):
     monkeypatch.setattr(tc, "PENDING_FILE", tmp_path / "pending.json")
     t = 1_700_000_000.0
-    r1 = dispatch("/clear", now=t)
+    r1 = dispatch("/clear", now=t, target_pane_id="w1:p4")
     r2 = dispatch(f"/confirm {r1.pending_token}", now=t + 5)
     assert r2.action == "raw_inject"
     assert r2.payload == "/clear"
+    assert r2.metadata["target_pane_id"] == "w1:p4"
 
 
 def test_confirm_with_unknown_token_errors(tmp_path, monkeypatch):
@@ -261,7 +282,7 @@ def test_confirm_with_unknown_token_errors(tmp_path, monkeypatch):
 def test_confirm_expires(tmp_path, monkeypatch):
     monkeypatch.setattr(tc, "PENDING_FILE", tmp_path / "pending.json")
     monkeypatch.setattr(tc, "CONFIRM_TTL_SECONDS", 0.05)
-    r1 = dispatch("/clear", now=time.time())
+    r1 = dispatch("/clear", now=time.time(), target_pane_id="w1:p1")
     time.sleep(0.15)
     r2 = dispatch(f"/confirm {r1.pending_token}")
     assert r2.action == "status_reply"
@@ -269,7 +290,7 @@ def test_confirm_expires(tmp_path, monkeypatch):
 
 def test_confirm_is_single_use(tmp_path, monkeypatch):
     monkeypatch.setattr(tc, "PENDING_FILE", tmp_path / "pending.json")
-    r1 = dispatch("/clear", now=time.time())
+    r1 = dispatch("/clear", now=time.time(), target_pane_id="w1:p1")
     r2 = dispatch(f"/confirm {r1.pending_token}")
     assert r2.action == "raw_inject"
     r3 = dispatch(f"/confirm {r1.pending_token}")
@@ -283,3 +304,31 @@ def test_help_returns_status_reply():
     assert r.action == "status_reply"
     assert "/compact" in r.reply_text
     assert "/screen" in r.reply_text
+    assert "/panes" in r.reply_text
+
+
+def test_pane_management_commands():
+    assert dispatch("/panes").action == "pane_list"
+    assert dispatch("/where").action == "pane_current"
+    selected = dispatch("/use w1:p4")
+    assert selected.action == "pane_select"
+    assert selected.payload == "w1:p4"
+
+
+def test_targeted_message_routes_selector_and_payload():
+    r = dispatch("/at w1:p4 텔레그램에서 보낸 메시지")
+    assert r.action == "targeted"
+    assert r.metadata["selector"] == "w1:p4"
+    assert r.payload == "텔레그램에서 보낸 메시지"
+
+
+def test_targeted_requires_message():
+    r = dispatch("/at w1:p4")
+    assert r.action == "status_reply"
+
+
+def test_dangerous_command_requires_selected_pane(tmp_path, monkeypatch):
+    monkeypatch.setattr(tc, "PENDING_FILE", tmp_path / "pending.json")
+    r = dispatch("/clear", now=1_700_000_000.0)
+    assert r.action == "status_reply"
+    assert "pane" in r.reply_text

@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a reproducible problem without including credentials
+body:
+  - type: markdown
+    attributes:
+      value: Never paste bot tokens, chat/user IDs, session IDs, screenshots with secrets, or private transcripts.
+  - type: input
+    id: version
+    attributes:
+      label: Herdr Telegram Remote version
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS, Python, Herdr, and agent versions
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Redacted doctor output
+      description: Run ./doctor.py and remove all identifiers before pasting.

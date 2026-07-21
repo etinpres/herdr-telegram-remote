@@ -1,8 +1,10 @@
-# Claude Code Telegram Remote
+# Herdr Agent Telegram Remote
 
 English | **[한국어](README.md)**
 
-A lightweight bot that lets you drive the Claude Code CLI on your Mac/Linux box directly from Telegram on your phone — even when you're away from your desk.
+A lightweight bot that lets you drive Codex and Claude Code panes in Herdr directly from Telegram on your phone.
+
+> **Beta:** the bot UI is currently Korean-first. Both Codex and Claude Code are supported; tmux is not.
 
 - Native slash command injection (`/ship`, `/compact`, `/cost`, etc.)
 - Screen capture as text + PNG (`/screen`, `/tail N`, `/screenshot`)
@@ -10,6 +12,7 @@ A lightweight bot that lets you drive the Claude Code CLI on your Mac/Linux box 
 - **Smart prompt notifications** — when a prompt appears, no Telegram ping if you navigate options with arrow keys at the CLI; if you stay idle (= away), a notification fires after 15s ([details](#smart-prompt-notifications))
 - Dangerous commands (`/clear`, `/kill`, `/quit`) are guarded by a 60-second TTL confirm token
 - Automatic support for every installed skill (including plugin-style names like `/superpowers:write-plan`)
+- Pane discovery and explicit routing with `/panes`, `/use`, and `/at`
 
 ---
 
@@ -17,16 +20,16 @@ A lightweight bot that lets you drive the Claude Code CLI on your Mac/Linux box 
 
 - macOS (launchd) or Linux with systemd
 - **Windows: not supported natively. Use [WSL2](#windows-wsl2-guide) and follow the Linux path**
-- `python3`, `curl`, **`tmux` (required)**
+- Python 3.10+, `curl`, **Herdr 0.7.4+ (required)**
 - A Telegram account
 
-> **⚠️ tmux is the core prerequisite of this tool.** The bot injects key sequences and slash commands into the pane running Claude Code via tmux's `send-keys`. Claude Code running outside tmux cannot be controlled — there's no way for an external process to inject keys into a native terminal window.
+> The bot uses Herdr's CLI/socket API. It never auto-targets the UI-focused pane; a closed selection fails closed and must be selected again.
 
 ---
 
 ## Windows (WSL2) Guide
 
-Native Windows isn't supported — no tmux, launchd, or systemd. Instead, run inside **WSL2 (Windows Subsystem for Linux 2)** and follow the Linux installation path verbatim.
+The installer does not support native Windows. Run inside **WSL2 (Windows Subsystem for Linux 2)** and follow the Linux installation path.
 
 ### What's WSL2?
 
@@ -47,22 +50,23 @@ wsl --install
 From the Ubuntu terminal, follow the Linux path as-is:
 
 ```bash
-sudo apt update && sudo apt install -y python3 curl tmux git
-git clone https://github.com/etinpres/claude-code-telegram-remote.git \
-  ~/.claude/channels/telegram
-cd ~/.claude/channels/telegram
+sudo apt update && sudo apt install -y python3 curl git
+curl -fsSL https://herdr.dev/install.sh | sh
+git clone https://github.com/etinpres/herdr-telegram-remote.git \
+  ~/.local/share/herdr-telegram-remote
+cd ~/.local/share/herdr-telegram-remote
 ./install.sh
 ```
 
 `install.sh` registers a systemd `--user` service automatically.
 
-### Run Claude Code inside WSL2 too
+### Run Herdr inside WSL2 too
 
-Not from Windows CMD or PowerShell — launch in this order: **Ubuntu terminal → tmux session → claude**. The bot can only control Claude Code that's running inside that tmux session.
+Open Herdr from Ubuntu, then run `codex` or `claude` in its panes.
 
 ```bash
-tmux new -s cc
-claude   # inside WSL2 Ubuntu
+herdr
+# run codex or claude inside a Herdr pane
 ```
 
 ### Caveats
@@ -73,49 +77,38 @@ claude   # inside WSL2 Ubuntu
 
 ---
 
-## tmux Install + Session Setup
+## Herdr Install + Pane Setup
 
-### Install tmux
+### Install Herdr
 
 | OS | Command |
 |----|---------|
-| macOS (Homebrew) | `brew install tmux` |
-| Ubuntu / Debian / WSL2 | `sudo apt update && sudo apt install -y tmux` |
-| Fedora / RHEL | `sudo dnf install -y tmux` |
-| Arch | `sudo pacman -S tmux` |
+| macOS (Homebrew) | `brew install herdr` |
+| Linux / WSL2 | `curl -fsSL https://herdr.dev/install.sh \| sh` |
 
-Verify: `tmux -V` → prints `tmux 3.x`.
+Verify with `herdr --version`.
 
-### Run Claude Code inside tmux
+### Run agents inside Herdr
 
-Don't invoke `claude` directly in a native terminal. **Always launch it inside a tmux session**:
+Open Herdr, create panes, and run `codex` or `claude` in each pane:
 
 ```bash
-tmux new -s cc     # create and enter a new session named "cc"
-claude             # Claude Code now runs inside a tmux pane
+herdr
+# run codex or claude in each pane
 ```
 
-Detach (leave it running in the background): `Ctrl-b` → `d`
-Reattach: `tmux attach -t cc`
-
-### Find your TMUX_TARGET value
-
-The `TMUX_TARGET` value in `.env` uses `session:window.pane` format:
+### Select a pane
 
 ```bash
-tmux list-panes -a
+/panes
+/use w1:p4
+/where
+/at w1:p2 summarize the work in this pane
 ```
 
-Example output:
-```
-cc:0.0: [80x24] [history 0/2000, 0 bytes] %2 (active)
-```
+`/use` changes the default target. `/at` performs a one-off send without changing it. Pane IDs are opaque Herdr IDs; if one disappears, the bot does not retarget another pane.
 
-→ Value to copy: `cc:0.0`
-
-With a single session/window/pane, it's usually something simple like `0:0.0`.
-
-> **Tip**: Closing the tmux window or killing the session invalidates `TMUX_TARGET` and makes every bot command fail. The daemon re-targets on every `tmux send-keys`, so the session must stay alive. On macOS, tmux survives logout; on Linux, install.sh runs `loginctl enable-linger` automatically.
+The `/panes` response also includes one selection button per pane. Tapping one makes it the default target for subsequent plain-text messages. A stale button for a closed pane fails closed instead of selecting another pane.
 
 ---
 
@@ -124,34 +117,54 @@ With a single session/window/pane, it's usually something simple like `0:0.0`.
 ### 1. Create a Telegram bot
 
 1. In Telegram, start a chat with [@BotFather](https://t.me/BotFather)
-2. `/newbot` → enter name/username → receive the **bot token** (e.g., `123456789:ABCdefGHIjklMNOpqrsTUVwxyz`)
+2. `/newbot` → enter name/username → receive the **bot token**
 3. Send any message to your new bot first (otherwise the bot can't reply to you)
 
 ### 2. Get your Chat ID
 
-Message [@userinfobot](https://t.me/userinfobot) in Telegram → the reply contains a number like `Id: 123456789`. That's your Chat ID and user ID (they're the same for personal bots).
+For a one-to-one bot chat, [@userinfobot](https://t.me/userinfobot) returns the same ID for the chat and user. For pane-separated topics, a **private forum supergroup containing only you and the bot** is recommended. Send one message in that group, put only the token in `.env`, then run the local discovery tool, which never prints message bodies:
+
+```bash
+./discover_chat.py
+```
+
+Put the negative `chat_id` in `TELEGRAM_CHAT_ID` and your positive `sender_user_id` in `ALLOWED_USER_IDS`.
 
 ### 3. Clone + install
 
 ```bash
-git clone https://github.com/etinpres/claude-code-telegram-remote.git \
-  ~/.claude/channels/telegram
-cd ~/.claude/channels/telegram
+git clone https://github.com/etinpres/herdr-telegram-remote.git \
+  ~/.local/share/herdr-telegram-remote
+cd ~/.local/share/herdr-telegram-remote
 ./install.sh
 ```
 
 On first run, an `.env` template is created and the script stops. Open `.env` and fill in:
 
 ```env
-TELEGRAM_BOT_TOKEN=123456789:ABCdefGHI...    # the token from step 1
+TELEGRAM_BOT_TOKEN=<BOT_TOKEN>               # the token from step 1
 TELEGRAM_CHAT_ID=123456789                    # the number from step 2
-TMUX_TARGET=0:0.0                             # the tmux session running Claude Code
+TOPIC_MODE=auto                               # enable only when the chat supports topics
+HERDR_SESSION=default                         # Herdr named session
+HERDR_DEFAULT_PANE=                           # optional; select later with /use
+COMPLETION_NOTIFY_MIN_S=300                   # notify after work of at least this many seconds
+BRIEFING_FALLBACK_DELAY_S=30                  # work-start fallback only when a briefing is missed
+STORE_INBOX=0                                 # persist raw Telegram updates locally (off by default)
+LOG_MESSAGE_PREVIEW=0                         # log sender/message previews (off by default)
 ALLOWED_USER_IDS=123456789                    # your user ID (comma-separated for multiple)
 ```
 
-See the **"tmux Install + Session Setup"** section above for finding `TMUX_TARGET`.
+After startup, send `/panes` and `/use <pane-id>` in Telegram.
 
-Re-run `./install.sh` → it registers the service and starts it automatically.
+For pane-separated conversations in a forum group, enable Topics and grant the bot the **Manage Topics** admin permission. The poller creates topics automatically. Private-chat Threaded Mode can also work, but client-specific General/badge behavior makes a forum group more consistent.
+
+Re-run `./install.sh`. It installs the Codex and Claude Code Herdr integrations, managed reply rules, and the background service. Use `--agents codex` or `--agents claude` for a single agent.
+
+```bash
+./doctor.py
+```
+
+`doctor.py` performs read-only checks for the Herdr version/server/integrations, managed rules, `.env` permissions, and Telegram API. The installer preserves existing `~/.codex/AGENTS.md` and `~/.claude/CLAUDE.md` content and adds only a marked managed block.
 
 ### 4. Verify
 
@@ -164,21 +177,110 @@ From Telegram, send `/help` to your bot. If the command list comes back as a rep
 | Command | Description |
 |---------|-------------|
 | `/help` | List available commands |
-| `/screen`, `/tail N` | Send the current tmux screen as text |
+| `/panes` | List every open Herdr pane with selection buttons |
+| `/use <pane-id or label>` | Select the default pane |
+| `/where` | Show the selected pane |
+| `/at <pane-id> <message>` | Send once without changing the default |
+| `/screen`, `/tail N` | Send the selected Herdr pane as text |
 | `/screenshot` | Send the screen as a PNG ([platform support ↓](#screenshot-platform-support)) |
 | `/cancel`, `/esc`, `/enter` | Inject key events |
 | `/yes`, `/no`, `/1`–`/9` | Respond to option prompts |
-| `/compact`, `/cost`, `/agents`, `/model <n>` | Claude Code native slashes |
+| `/compact`, `/cost`, `/agents`, `/model <n>` | Native slashes supported by the selected agent |
 | `/ship`, `/review`, `/assemble`, ... | User skill slashes (auto-detected) |
 | `/clear`, `/kill`, `/quit` | Dangerous — requires `/confirm <token>` within 60 seconds |
-| `/restart [x]` | Relaunch Claude Code in an exited pane (`x` = `--dangerously-skip-permissions` bypass mode) |
-| Any other `/...` | Forwarded verbatim to the Claude Code TUI; unknown commands return "Unknown command" |
+| `/restart [claude\|codex\|x]` | Relaunch an agent in an exited pane |
+| Any other `/...` | Forwarded verbatim to the selected agent TUI |
+
+Interactive commands that open a menu or immediate status view, including
+`/usage`, `/fast`, `/cost`, `/agents`, `/config`, `/status`, and `/model`,
+automatically return a compact result to the same Telegram topic after about
+0.8 seconds. `/usage` drops the annual heatmap and TUI chrome, keeping only
+Lifetime, Peak, Streak, and Longest task in a dedicated summary card. Its first
+menu becomes **Show usage** and **Reset menu** Telegram buttons, and their result
+is summarized automatically. `/status` keeps only the version, model, thread,
+working directory, permissions, context, weekly limits, and reset times while
+dropping account details, session IDs, and TUI chrome. Other interactive commands
+return only content that changed after the command, capped at 12 lines and 1200
+characters. Every card includes a **View full screen** button. `/up`, `/down`,
+`/tab`, and long-running skills remain excluded to avoid notification floods and
+duplicate briefing/completion messages.
+
+---
+
+## Per-pane Telegram topics
+
+With Threaded Mode enabled in a private bot chat, or Topics enabled in a private forum group, the poller automatically creates one topic per open Herdr pane, named like `w1:p1 · herdr`. Only the chat configured by `TELEGRAM_CHAT_ID` is accepted, so messages from the old one-to-one chat or unrelated groups are never injected into Herdr.
+
+- Plain text, photos, and commands sent inside a topic always target that pane, regardless of the global `/use` selection.
+- Briefings, significant-error updates, prompts, completion notifications, and final replies return to the same pane topic.
+- A pane-label change renames its topic within 15 seconds.
+- Closing a pane preserves its topic and history; the mapping never retargets another pane.
+- In a private bot chat, `General` remains available for global commands and the legacy fallback. In a forum group, an admin bot can hide `General` and keep only pane topics.
+- `topics.json` stores only pane IDs, thread IDs, and labels, with mode `600`; it stores no message body or token.
+
+Pane-selection buttons are omitted inside mapped topics because the topic already fixes the target. No agent-session restart is needed; the central poller and `tg_notify.sh` own the routing.
+
+---
+
+## Pre-work briefing
+
+When a Telegram request requires tools, file changes, research, or a build, the target agent sends a short version of its normal CLI start-of-work commentary before the first tool call.
+
+- The briefing states what the agent understood and what it will inspect or change next in one to three sentences.
+- Briefings put each sentence in its own paragraph and stay lightweight without pane buttons.
+- Simple conversation and immediate answers do not receive a separate briefing.
+- Briefings use `tg_notify.sh --briefing`, so they are not recorded as final replies.
+- A successful briefing writes a separate `briefings.jsonl` marker without storing its body.
+- The agent sends a separate final result to the same pane topic after the work finishes. The legacy General fallback retains pane buttons.
+- If the final reply is missing, the existing five-minute completion watcher can still provide a fallback alert.
+
+This exposes the agent's real plan immediately instead of sending a generic receipt after a fixed delay.
+
+## Message-type headers
+
+Primary work messages from a pane show their type immediately after the pane ID.
+
+- `[w1:p1 · 브리핑 · herdr]` — pre-work briefing
+- `[w1:p1 · 중간 · herdr]` — major error, safety gate, or plan change
+- `[w1:p1 · 완료 · herdr]` — final agent reply or long-task completion watcher
+
+`tg_notify.sh` derives the type from `--briefing`, `--progress`, a Herdr agent
+environment, or the central watcher's `--completion` flag. The Telegram display
+therefore updates immediately without restarting existing pane sessions. Bot
+utility messages such as prompt alerts, `/screen`, and `/panes` remain untyped so
+they are not mistaken for completion reports.
+
+## Significant error and plan-change updates
+
+If a significant error or exception materially changes the plan, result, or expected duration of work started from Telegram, the target agent sends an update before the final reply.
+
+- an external write or deployment is stopped by a safety gate
+- approved or supplied input no longer matches the current state
+- recovery, a fallback, or a plan change is required
+- work cannot continue without user judgment
+
+Expected test failures, transient errors resolved by an immediate retry, warnings with no result impact, and routine progress are not sent. Each incident is reported once unless its impact or next action materially changes again.
+
+Updates use `tg_notify.sh --progress` and briefly state the discovery, current safety state, whether work is continuing or paused, and the next action. `--progress` adds no pane buttons, completion marker, briefing marker, or duplicate final-answer block. It therefore does not interfere with the briefing fallback or the five-minute completion watcher, and the agent still sends a separate final reply when work ends.
+
+The central poller also provides a safety net for one-off instruction misses. If a Telegram turn sent to an idle/done pane enters `working` state and has neither a briefing marker nor a final-reply marker for 30 seconds, the poller sends one button-free work-start confirmation. A normal briefing, a quick final reply, work that finishes inside 30 seconds, and input sent to an already-working pane all suppress the fallback. Configure the delay with `BRIEFING_FALLBACK_DELAY_S`.
+
+Whether a briefing is sent is controlled by the global instructions loaded when Codex or Claude starts. A session that was already running before the instruction was added needs one exit-and-resume or restart to load this behavior. Transport-level formatter and button changes take effect immediately without a session restart.
+
+### CLI final-reply record
+
+After `tg_notify.sh` successfully sends a final reply from a Herdr agent pane, the assistant final response repeats the entire Telegram body without summarizing it. The full result therefore remains readable in a clean final-answer block even when Codex folds multi-line tool output. The helper also keeps a `📨 Telegram으로 보낸 최종 답변` tool-output block as delivery evidence.
+
+- The helper tool-output record applies immediately. If an existing session still summarizes its assistant final response, exit and resume it once so it loads the updated global instruction.
+- Pre-work briefings are already visible as CLI commentary and are not duplicated.
+- Central poller messages such as `/panes` and completion-watcher alerts do not copy their bodies into daemon logs.
+- Telegram and the CLI final response use the same complete body rather than a summary.
 
 ---
 
 ## Smart Prompt Notifications
 
-The bot detects Claude Code permission prompts (`AskUserQuestion`, edit approvals, etc.) and pushes them to Telegram. To avoid noisy alerts when you're already at the CLI, a heuristic is applied:
+The bot scans every open Herdr agent pane for numbered permission/question prompts and includes the pane ID in each Telegram alert. Use `/at w1:p4 /1` to answer without changing the default pane.
 
 1. Prompt detected → notification is **deferred for 15 seconds**
 2. If during that window the `❯` cursor moves to a different option (e.g. you press up/down) → user is engaging at the CLI → **notification cancelled**
@@ -188,6 +290,28 @@ The bot detects Claude Code permission prompts (`AskUserQuestion`, edit approval
 **Design principle**: zero false negatives — when you're truly away you can't press keys, so the notification always fires. The only downside is when you stop to think for >15s at the CLI you'll get one alert (which is actually useful when you parked a long task and walked away).
 
 Adjust the delay via `PROMPT_NOTIFY_DELAY_S` in `.env` (default 15, in seconds). After changing, restart with `launchctl kickstart -k gui/$(id -u)/com.$(whoami).tg-poll` (macOS) or `systemctl --user restart tg-poll` (Linux).
+
+---
+
+## Long-task completion notifications
+
+The bot watches every open Herdr agent pane. When work runs for at least 5 minutes (300 seconds) and then settles as completed, Telegram receives:
+
+- the pane ID and label
+- approximate elapsed time
+- up to 900 characters from the latest final answer
+- an `/at <pane-id> <message>` follow-up hint
+- Telegram buttons to select that pane or view its recent screen
+
+For older Codex sessions that report `agent_status=unknown`, the watcher also recognizes the visible `Working (...)` footer. A permission/question prompt is treated as blocked rather than completed and continues through the prompt-notification path. The watcher suppresses a duplicate completion alert only when that pane's direct `tg_notify.sh` reply was actually delivered. Older sessions that have not loaded the reply rule therefore still receive the completion alert as a fallback.
+
+Completion alerts and final agent replies beginning with `[pane-id · label]` receive the same buttons. Pre-work briefings do not receive buttons. **Select this pane** changes the default target and leaves a persistent confirmation in chat. **View screen** sends that pane's recent screen without changing the default. The central Telegram poller and sender script own this button behavior, so existing pane sessions do not need a restart.
+
+`tg_notify.sh` also normalizes reply readability: the pane prefix gets its own line, shell-safe `\n` sequences become real newlines, and unusually long or three-plus-sentence single-line pane replies are conservatively split at sentence boundaries. Use `\\n` when a literal `\n` must be displayed. The global Codex and Claude rules also require blank lines between topic changes and one line per list item.
+
+To prevent an overlong Telegram payload from failing entirely, normal messages are capped with headroom at 3900 UTF-16 units and photo/document captions at 1000. Truncation ends with `…(Telegram 길이 제한으로 잘림)`; attach long logs or code with `--doc` instead.
+
+Set `COMPLETION_NOTIFY_MIN_S` in `.env` lower for more alerts or higher for fewer alerts.
 
 ---
 
@@ -259,10 +383,15 @@ The rule: grant permission to **the binary the plist actually executes**.
 
 ## Security
 
-- Chats not listed in `ALLOWED_USER_IDS` get **no reply — fail-secure**
+- Both `TELEGRAM_CHAT_ID` and `ALLOWED_USER_IDS` are checked; other chats and senders are silently rejected
 - `.env` is `chmod 600` and included in `.gitignore`
+- On startup, the poller enforces mode `600` on inbox/state/outbound/briefings/topics/pending/log files, `700` on `photos/`, and `600` on saved images.
 - Dangerous commands are gated by a UUID token with a 60-second TTL to prevent misfires
+- Raw Telegram updates and message previews are not retained by default (`STORE_INBOX=0`, `LOG_MESSAGE_PREVIEW=0`)
+- Accept-all mode requires both `ALLOW_ANY=1` and `I_UNDERSTAND_ALLOW_ANY=1`; `/restart x` also requires a separate confirmation
 - `/screenshot` on macOS requires Screen Recording permission — see [macOS Additional Setup](#macos-additional-setup)
+
+See [PRIVACY.md](PRIVACY.md) for local/Telegram retention boundaries and [SECURITY.md](SECURITY.md) for vulnerability reports and token-revocation steps.
 
 ---
 
@@ -274,7 +403,7 @@ The rule: grant permission to **the binary the plist actually executes**.
 | `/screenshot` fails | Screen Recording permission (macOS) / missing tool (Linux) | Grant macOS permission / `sudo apt install grim` etc. |
 | Service is down (macOS) | launchd failed to start | `launchctl kickstart -k gui/$(id -u)/com.$(whoami).tg-poll`; logs at `launchd.err.log` |
 | Service is down (Linux) | systemd failed to start | `systemctl --user status tg-poll`, `journalctl --user -u tg-poll` |
-| tmux commands aren't landing | No session matching `TMUX_TARGET` | Recheck with `tmux list-panes -a` |
+| Commands aren't landing | Selected pane closed or wrong Herdr session | Send `/panes`, then `/use <pane-id>`; check `HERDR_SESSION` |
 
 ---
 
@@ -284,7 +413,7 @@ The rule: grant permission to **the binary the plist actually executes**.
 ./install.sh --uninstall
 ```
 
-`.env` and logs are kept. To wipe completely: `rm -rf ~/.claude/channels/telegram`.
+Managed Codex/Claude rules are removed. Herdr integrations are retained because other Herdr workflows may use them, and `.env` plus logs are not deleted automatically. Verify the clone path yourself before a full wipe.
 
 ---
 
@@ -301,10 +430,10 @@ tg_poll.py (launchd/systemd resident)
     │    ├── DANGEROUS + /confirm (60s TTL)
     │    └── fallback_prefix (plain text)
     ↓
-tmux send-keys → Claude Code TUI (separate tmux session)
+herdr_transport.py → Herdr CLI/socket API → explicit Codex/Claude pane
 ```
 
-Pure-function dispatch plus isolated daemon I/O makes test coverage easy (38 unit tests) and keeps the codebase easy to extend.
+Pure-function dispatch plus an isolated Herdr transport keeps pane routing testable. Dangerous confirmations are bound to the pane selected when the command was requested.
 
 ---
 

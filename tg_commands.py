@@ -1,4 +1,4 @@
-"""Command dispatch for Telegram → Claude Code remote control.
+"""Command dispatch for Telegram → agents running in Herdr panes.
 
 Pure functions only. No I/O beyond the confirmation-token state file.
 The poller (tg_poll.py) is responsible for actually executing the
@@ -34,7 +34,11 @@ Action = Literal[
     "confirm_required",
     "status_reply",
     "fallback_prefix",
-    "restart_claude",
+    "restart_agent",
+    "pane_list",
+    "pane_select",
+    "pane_current",
+    "targeted",
 ]
 
 
@@ -50,7 +54,7 @@ class CommandResult:
 
 # --- Whitelists ---
 
-# Claude Code native slash commands (no args) safe to pass through verbatim.
+# Common/native agent slash commands (no args) safe to pass through verbatim.
 # NOTE: /help is intentionally NOT listed here — it has a dedicated branch
 # in dispatch() that returns a status_reply.
 RAW_SLASH = {
@@ -74,7 +78,22 @@ SKILL_SLASH = {
 # Commands where the first token is fixed but arguments follow.
 RAW_SLASH_WITH_ARGS = {"/model", "/config", "/codex", "/browse", "/qa", "/review"}
 
-# Slash aliases → tmux key names. Keys are sent literally (no Enter suffix
+# Native TUI commands that open a menu or render an immediate status view.
+# The poller sends the changed pane screen back to Telegram after injecting
+# these commands. Long-running skills stay excluded to avoid noisy snapshots.
+INTERACTIVE_SCREEN_SLASH = {
+    "/usage", "/fast", "/cost", "/agents", "/config", "/status",
+    "/model", "/ide", "/mcp", "/privacy", "/doctor", "/memory",
+}
+
+# Choice/confirmation keys commonly used inside those TUI views. Arrow and Tab
+# navigation deliberately stay silent because snapshotting every move is noisy.
+INTERACTIVE_SCREEN_KEYS = {
+    "/esc", "/escape", "/enter", "/yes", "/no", "/opt3", "/opt4",
+    "/0", "/1", "/2", "/3", "/4", "/5", "/6", "/7", "/8", "/9",
+}
+
+# Slash aliases → Herdr key names. Keys are sent literally (no Enter suffix
 # unless the tuple includes "Enter").
 KEY_COMMANDS: dict[str, tuple[str, ...]] = {
     "/cancel":  ("C-c",),
@@ -113,13 +132,23 @@ DANGEROUS_KEY_SEQS: dict[str, tuple[str, ...]] = {
     "/quit": ("C-c", "sleep:0.3", "C-c"),
 }
 
-HELP_TEXT = """Claude Code 리모컨 명령어
+HELP_TEXT = """Herdr 에이전트 리모컨 명령어
+
+[pane 선택]
+/panes                 → 열린 pane 목록 + 선택 버튼
+/use <pane-id|라벨>    → 기본 대상 선택
+/where                 → 현재 선택한 pane
+/at <pane-id> <메시지> → 선택을 바꾸지 않고 해당 pane으로 전송
+
+완료 알림과 pane 직접 답장의 버튼으로 해당 pane 선택·화면 확인 가능
+긴 Telegram 작업은 에이전트가 작업 전 브리핑, 완료 후 최종 답장을 전송
 
 [슬래시 - CLI에 그대로 전달]
 /compact  /fast  /cost  /agents  /status  /config
 /model <name>
 /browse  /qa  /ship  /recap  /review  /codex  /assemble
 (그 외 사용자 스킬 슬래시도 대부분 지원)
+대화형 슬래시와 숫자 선택은 요약 카드 또는 변경분만 자동 회신
 
 [키 시퀀스]
 /cancel /stop   → Ctrl+C (작업 인터럽트)
@@ -134,13 +163,14 @@ HELP_TEXT = """Claude Code 리모컨 명령어
 /screenshot     → 맥 스크린샷 PNG
 
 [위험 명령 (confirm 필요)]
-/clear  /kill   → Claude Code에 슬래시 입력
+/clear  /kill   → 선택한 에이전트에 슬래시 입력
 /quit           → 세션 완전 종료 (Ctrl+C × 2)
 승인: /confirm   (60초 TTL, 토큰 생략 가능)
 
 [세션 재시작]
-/restart        → claude 재기동 (TUI 실행 중이면 거부)
-/restart x      → claude --dangerously-skip-permissions 재기동 (bypass 모드)
+/restart              → 선택 pane의 이전 에이전트 재기동
+/restart claude|codex → 지정 에이전트 재기동
+/restart x            → Claude Code bypass 모드
 
 [도움말]
 /help"""
@@ -170,22 +200,31 @@ def _prune(data: dict, now: float) -> dict:
     return {k: v for k, v in data.items() if v.get("expires_at", 0) > now}
 
 
-def _store_pending(token: str, command: str, now: float) -> None:
+def _store_pending(token: str, command: str, now: float,
+                   target_pane_id: str = "", *, action: str = "",
+                   payload: str = "") -> None:
     data = _prune(_load_pending(), now)
-    data[token] = {"command": command, "expires_at": now + CONFIRM_TTL_SECONDS}
+    data[token] = {
+        "command": command,
+        "expires_at": now + CONFIRM_TTL_SECONDS,
+        "target_pane_id": target_pane_id,
+        "action": action,
+        "payload": payload,
+    }
     _save_pending(data)
 
 
-def _consume_pending(token: str, now: float) -> str | None:
+def _consume_pending(token: str, now: float) -> dict | None:
     data = _prune(_load_pending(), now)
     entry = data.pop(token, None)
     _save_pending(data)
-    return entry["command"] if entry else None
+    return entry
 
 
 # --- Dispatch ---
 
-def dispatch(text: str, now: float | None = None) -> CommandResult:
+def dispatch(text: str, now: float | None = None,
+             target_pane_id: str = "") -> CommandResult:
     """Classify inbound Telegram text into an action for the poller."""
     text = (text or "").strip()
     if not text or not text.startswith("/"):
@@ -209,29 +248,45 @@ def dispatch(text: str, now: float | None = None) -> CommandResult:
                     reply_text="❌ 확인할 pending 명령 없음",
                 )
             token = max(data, key=lambda k: data[k].get("expires_at", 0))
-        stored = _consume_pending(token, ts)
-        if stored is None:
+        entry = _consume_pending(token, ts)
+        if entry is None:
             return CommandResult(
                 action="status_reply",
                 reply_text=f"❌ 알 수 없거나 만료된 토큰: {token}",
             )
+        stored = str(entry.get("command") or "")
         stored_cmd = stored.split(maxsplit=1)[0]
+        target = str(entry.get("target_pane_id") or "")
+        if entry.get("action") == "restart_agent":
+            return CommandResult(
+                action="restart_agent",
+                payload=str(entry.get("payload") or ""),
+                reply_text="✅ 위험 옵션으로 Claude Code 재기동",
+                metadata={"target_pane_id": target},
+            )
         if stored_cmd in DANGEROUS_KEY_SEQS:
             return CommandResult(
                 action="key_inject",
                 keys=DANGEROUS_KEY_SEQS[stored_cmd],
                 reply_text=f"✅ {stored_cmd} 실행",
+                metadata={"target_pane_id": target},
             )
         return CommandResult(
             action="raw_inject",
             payload=stored_cmd,
             reply_text=f"✅ {stored_cmd} 실행",
+            metadata={"target_pane_id": target},
         )
 
     # 2. Dangerous commands — require /confirm.
     if cmd in DANGEROUS:
+        if not target_pane_id:
+            return CommandResult(
+                action="status_reply",
+                reply_text="❌ 선택된 pane 없음. 먼저 /panes 후 /use <pane-id>.",
+            )
         token = f"{cmd[1:]}-{uuid.uuid4().hex[:6]}"
-        _store_pending(token, text, ts)
+        _store_pending(token, text, ts, target_pane_id)
         return CommandResult(
             action="confirm_required",
             pending_token=token,
@@ -245,17 +300,71 @@ def dispatch(text: str, now: float | None = None) -> CommandResult:
     if cmd == "/help":
         return CommandResult(action="status_reply", reply_text=HELP_TEXT)
 
-    # 3b. /restart [x] — re-launch Claude Code in shell (poller guards against live TUI).
-    #   /restart    → "claude"
-    #   /restart x  → "claude_bypass" (poller maps to `claude --dangerously-skip-permissions`)
+    # 3b. Herdr pane discovery and explicit routing.
+    if cmd in ("/panes", "/pane"):
+        return CommandResult(action="pane_list")
+
+    if cmd == "/where":
+        return CommandResult(action="pane_current")
+
+    if cmd == "/use":
+        return CommandResult(action="pane_select", payload=rest.strip())
+
+    if cmd == "/at":
+        target_and_message = rest.split(maxsplit=1)
+        if len(target_and_message) < 2:
+            return CommandResult(
+                action="status_reply",
+                reply_text="사용법: /at <pane-id> <메시지 또는 /명령>",
+            )
+        return CommandResult(
+            action="targeted",
+            payload=target_and_message[1],
+            metadata={"selector": target_and_message[0]},
+        )
+
+    # 3c. /restart [agent] — re-launch an agent in the selected pane.
     if cmd == "/restart":
         variant = rest.strip().lower()
-        mode = "claude_bypass" if variant == "x" else "claude"
-        return CommandResult(action="restart_claude", payload=mode)
+        mode = "claude_bypass" if variant == "x" else variant
+        if mode not in ("", "claude", "codex", "claude_bypass"):
+            return CommandResult(
+                action="status_reply",
+                reply_text="사용법: /restart [claude|codex|x]",
+            )
+        if mode == "claude_bypass":
+            if not target_pane_id:
+                return CommandResult(
+                    action="status_reply",
+                    reply_text="❌ 선택된 pane 없음. 먼저 /panes 후 /use <pane-id>.",
+                )
+            token = f"restart-x-{uuid.uuid4().hex[:6]}"
+            _store_pending(
+                token,
+                text,
+                ts,
+                target_pane_id,
+                action="restart_agent",
+                payload="claude_bypass",
+            )
+            return CommandResult(
+                action="confirm_required",
+                pending_token=token,
+                reply_text=(
+                    "⚠️ 위험 옵션: Claude Code 권한 우회 재기동\n"
+                    f"60초 내 승인: /confirm {token}"
+                ),
+            )
+        return CommandResult(action="restart_agent", payload=mode)
 
     # 4. Key sequence aliases.
     if cmd in KEY_COMMANDS:
-        return CommandResult(action="key_inject", keys=KEY_COMMANDS[cmd])
+        metadata = {"screen_feedback": True} if cmd in INTERACTIVE_SCREEN_KEYS else {}
+        return CommandResult(
+            action="key_inject",
+            keys=KEY_COMMANDS[cmd],
+            metadata=metadata,
+        )
 
     # 5. Screen capture.
     if cmd == "/screen":
@@ -279,16 +388,34 @@ def dispatch(text: str, now: float | None = None) -> CommandResult:
     # 6. Raw slash pass-through.
     if not rest and (cmd in RAW_SLASH or cmd in SKILL_SLASH):
         meta = {"watch": "compact"} if cmd == "/compact" else {}
+        if cmd in INTERACTIVE_SCREEN_SLASH:
+            meta["screen_feedback"] = True
         return CommandResult(action="raw_inject", payload=cmd, metadata=meta)
 
     if rest and (cmd in RAW_SLASH_WITH_ARGS or cmd in SKILL_SLASH):
-        return CommandResult(action="raw_inject", payload=f"{cmd} {rest}".strip())
+        metadata = (
+            {"screen_feedback": True}
+            if cmd in INTERACTIVE_SCREEN_SLASH else {}
+        )
+        return CommandResult(
+            action="raw_inject",
+            payload=f"{cmd} {rest}".strip(),
+            metadata=metadata,
+        )
 
     # 7. Pattern-based passthrough — any well-formed slash (incl. plugin:skill)
-    #    gets injected raw. Claude Code TUI handles unknowns itself.
+    #    gets injected raw. The selected agent TUI handles unknowns itself.
     if SLASH_PATTERN.match(cmd):
         payload = f"{cmd} {rest}".strip() if rest else cmd
-        return CommandResult(action="raw_inject", payload=payload)
+        metadata = (
+            {"screen_feedback": True}
+            if cmd in INTERACTIVE_SCREEN_SLASH else {}
+        )
+        return CommandResult(
+            action="raw_inject",
+            payload=payload,
+            metadata=metadata,
+        )
 
     # 8. Default: malformed slash → fall back to the prefixed injection path.
     return CommandResult(action="fallback_prefix", payload=text)

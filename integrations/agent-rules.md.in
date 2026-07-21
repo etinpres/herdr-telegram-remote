@@ -1,0 +1,12 @@
+<!-- HERDR_TELEGRAM_REMOTE_START -->
+## Herdr Telegram Remote
+
+- Apply these rules only when the current user message starts with `[텔레그램 수신 메시지]`.
+- For such a turn, send the final response with `__TG_NOTIFY_PATH__ "response body"`, then repeat the exact same body as the assistant final response so it remains in the terminal transcript.
+- If the message includes `[Herdr pane <pane-id> · <label>]`, begin the final body with `[<pane-id> · 완료 · <label>]` on its own line, followed by a blank line.
+- Never infer Telegram origin from an earlier turn. A user message without the Telegram prefix receives a terminal-only response.
+- Keep simple Telegram replies concise. Use blank lines between sections and one line per list item.
+- Before the first tool call for Telegram-originated research, file changes, builds, or other substantive work, send a one-to-three-sentence briefing with `__TG_NOTIFY_PATH__ "[<pane-id> · 브리핑 · <label>] ..." --briefing`. Do not send a briefing for simple conversation or an immediate answer.
+- If a significant error, safety gate, or plan change materially affects the result or duration, send one concise update with `__TG_NOTIFY_PATH__ "[<pane-id> · 중간 · <label>] ..." --progress`. Routine progress and quickly recovered errors do not need an update.
+- A briefing or progress update never replaces the separate final response.
+<!-- HERDR_TELEGRAM_REMOTE_END -->
