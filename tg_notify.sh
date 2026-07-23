@@ -101,21 +101,39 @@ if [ -n "$THREAD_ID" ] && ! [[ "$THREAD_ID" =~ ^[1-9][0-9]*$ ]]; then
   exit 1
 fi
 
-# Agent replies already carry a pane prefix. Resolve that pane to the private
-# Telegram topic created by the poller unless the caller supplied a thread.
-if [ -z "$THREAD_ID" ]; then
-  THREAD_ID="$(python3 - "$TEXT" "$TOPICS_PATH" <<'PY'
-import json
+# Resolve the pane once and reuse it for topic routing, buttons, and markers.
+# A system-required note may precede the pane header, so scan only the first
+# few lines for an explicit header. The current Herdr pane is a fail-closed
+# fallback when no header is present; an explicit header always wins.
+PANE_ID="$(python3 - "$TEXT" "${HERDR_ENV:-}" "${HERDR_PANE_ID:-}" <<'PY'
 import re
 import sys
 
-text, path = sys.argv[1], sys.argv[2]
-match = re.match(r"^\[([^\]\s]+)\s+·\s+[^\]]+\]", text)
-if not match:
-    raise SystemExit(0)
+text, herdr_env, herdr_pane_id = sys.argv[1:4]
+pane_id = ""
+header = re.compile(r"^\[([^\]\s]+)\s+·\s+[^\]]+\]\s*$")
+for line in text[:2048].splitlines()[:12]:
+    match = header.match(line.strip())
+    if match:
+        pane_id = match.group(1)
+        break
+if not pane_id and herdr_env == "1" and re.fullmatch(r"[^\]\s]+", herdr_pane_id):
+    pane_id = herdr_pane_id
+print(pane_id, end="")
+PY
+)"
+
+# Resolve the pane to the private Telegram topic created by the poller unless
+# the caller supplied a thread explicitly.
+if [ -z "$THREAD_ID" ] && [ -n "$PANE_ID" ]; then
+  THREAD_ID="$(python3 - "$PANE_ID" "$TOPICS_PATH" <<'PY'
+import json
+import sys
+
+pane_id, path = sys.argv[1], sys.argv[2]
 try:
     with open(path, encoding="utf-8") as handle:
-        entry = (json.load(handle).get("panes") or {}).get(match.group(1)) or {}
+        entry = (json.load(handle).get("panes") or {}).get(pane_id) or {}
     thread_id = int(entry.get("thread_id") or 0)
 except (OSError, ValueError, TypeError, json.JSONDecodeError):
     thread_id = 0
@@ -141,24 +159,22 @@ fi
 if [ -z "$REPLY_MARKUP" ] \
   && [ -z "$THREAD_ID" ] \
   && [ "$BRIEFING" -eq 0 ] \
-  && [ "$PROGRESS" -eq 0 ]; then
-  REPLY_MARKUP="$(python3 - "$TEXT" <<'PY'
+  && [ "$PROGRESS" -eq 0 ] \
+  && [ -n "$PANE_ID" ]; then
+  REPLY_MARKUP="$(python3 - "$PANE_ID" <<'PY'
 import json
-import re
 import sys
 
-match = re.match(r"^\[([^\]\s]+)\s+·\s+[^\]]+\]", sys.argv[1])
-if match:
-    pane_id = match.group(1)
-    select_data = f"herdr:select:{pane_id}"
-    screen_data = f"herdr:screen:{pane_id}"
-    if max(len(select_data.encode()), len(screen_data.encode())) <= 64:
-        print(json.dumps({
-            "inline_keyboard": [[
-                {"text": "🎯 이 pane 선택", "callback_data": select_data},
-                {"text": "📺 화면 보기", "callback_data": screen_data},
-            ]]
-        }, ensure_ascii=False, separators=(",", ":")))
+pane_id = sys.argv[1]
+select_data = f"herdr:select:{pane_id}"
+screen_data = f"herdr:screen:{pane_id}"
+if max(len(select_data.encode()), len(screen_data.encode())) <= 64:
+    print(json.dumps({
+        "inline_keyboard": [[
+            {"text": "🎯 이 pane 선택", "callback_data": select_data},
+            {"text": "📺 화면 보기", "callback_data": screen_data},
+        ]]
+    }, ensure_ascii=False, separators=(",", ":")))
 PY
 )"
 fi
@@ -200,21 +216,19 @@ else
   MARKER_PATH="${OUTBOUND_PATH}"
 fi
 if [ -n "$MARKER_PATH" ]; then
-python3 - "$TEXT" "${MARKER_PATH}" "${THREAD_ID}" "$SCRIPT_DIR" <<'PY'
-import re
+python3 - "$PANE_ID" "${MARKER_PATH}" "${THREAD_ID}" "$SCRIPT_DIR" <<'PY'
 import sys
 import time
 from pathlib import Path
 
-text, path, raw_thread_id, script_dir = sys.argv[1:5]
+pane_id, path, raw_thread_id, script_dir = sys.argv[1:5]
 sys.path.insert(0, script_dir)
 from marker_store import append_marker
 
-match = re.match(r"^\[([^\]\s]+)\s+·\s+[^\]]+\]", text)
-if match:
+if pane_id:
     entry = {
         "timestamp": time.time(),
-        "pane_id": match.group(1),
+        "pane_id": pane_id,
     }
     if raw_thread_id:
         entry["thread_id"] = int(raw_thread_id)

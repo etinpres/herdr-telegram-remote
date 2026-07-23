@@ -116,6 +116,57 @@ def test_pane_reply_routes_to_mapped_topic_without_navigation_buttons(tmp_path):
     assert marker["thread_id"] == 404
 
 
+def test_recall_note_before_explicit_header_routes_to_header_pane(tmp_path):
+    (tmp_path / "topics.json").write_text(
+        json.dumps({
+            "version": 1,
+            "panes": {
+                "w1:p1": {"thread_id": 101, "label": "Orca"},
+                "w1:p4": {"thread_id": 404, "label": "Romance Chat"},
+            },
+        }),
+        encoding="utf-8",
+    )
+    outbound, curl_args, _stdout = _send(
+        tmp_path,
+        (
+            "회수 노트: 관련 기억을 불러왔어.\n\n"
+            "[w1:p4 · 완료 · Romance Chat]\n\n작업을 마쳤어."
+        ),
+        herdr=True,
+    )
+
+    assert "message_thread_id=404" in curl_args
+    assert "message_thread_id=101" not in curl_args
+    assert not any(arg.startswith("reply_markup=") for arg in curl_args)
+    marker = json.loads(outbound.read_text(encoding="utf-8"))
+    assert marker["pane_id"] == "w1:p4"
+    assert marker["thread_id"] == 404
+
+
+def test_unprefixed_herdr_reply_falls_back_to_current_pane(tmp_path):
+    (tmp_path / "topics.json").write_text(
+        json.dumps({
+            "version": 1,
+            "panes": {
+                "w1:p1": {"thread_id": 101, "label": "Orca"},
+            },
+        }),
+        encoding="utf-8",
+    )
+    outbound, curl_args, _stdout = _send(
+        tmp_path,
+        "회수 노트: 관련 기억을 불러왔어.\n\n작업을 마쳤어.",
+        herdr=True,
+    )
+
+    assert "message_thread_id=101" in curl_args
+    assert not any(arg.startswith("reply_markup=") for arg in curl_args)
+    marker = json.loads(outbound.read_text(encoding="utf-8"))
+    assert marker["pane_id"] == "w1:p1"
+    assert marker["thread_id"] == 101
+
+
 def test_pane_reply_routes_general_sentinel_without_thread_parameter(tmp_path):
     (tmp_path / "topics.json").write_text(
         json.dumps({
